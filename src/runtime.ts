@@ -159,6 +159,7 @@ const ARRAY_ELEMENTS: [string, string][] = [
   ["int32", "int32_t"],
   ["int64", "int64_t"],
   ["float64", "double"],
+  ["bool", "bool"],
 ];
 
 for (const [t, c] of ARRAY_ELEMENTS) {
@@ -542,6 +543,16 @@ define(
     char text[64];
     kb_format_float64(x, text, sizeof text);
     fputs(text, stdout);
+    putchar('\\n');
+}`,
+);
+
+define(
+  "kb_print_bool",
+  [],
+  `static void kb_print_bool(bool x)
+{
+    fputs(x ? "真" : "偽", stdout);
     putchar('\\n');
 }`,
 );

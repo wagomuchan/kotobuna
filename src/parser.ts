@@ -505,7 +505,8 @@ class LineParser {
     if (!this.atValueStart()) {
       throw new KotobunaError("「は」のあとに値が必要です", this.tokens[this.index].pos);
     }
-    const value = this.parseValuePhrase();
+    // 真偽の変数には、比べる式もそのまま書ける（「真偽の「合格」は「点数」≧６０」）
+    const value = typeToken.text === "真偽" ? this.parseCondition() : this.parseValuePhrase();
     this.expectEnd("値のあとには何も書けません");
     return {
       kind: "declare",
@@ -843,7 +844,11 @@ class LineParser {
     return { kind: "compare", op: "=", left: subject, right: value, pos: firstPos(pending, subject), opPos: value.pos };
   }
 
-  private applyCompareWord(word: CompareWord, token: Token, pending: Argument[], piped: Piped | null): CompareExpr {
+  private applyCompareWord(word: CompareWord, token: Token, pending: Argument[], piped: Piped | null): Expr {
+    // 「が」のない「「合格」でない」は、打ち消し
+    if (token.text === "でない" && pending.length === 1 && pending[0].particle === "" && piped === null) {
+      return { kind: "not", operand: pending[0].value, pos: pending[0].value.pos };
+    }
     const index = this.choosePattern(word.patterns, token, pending, piped, word.example);
     const [left, right] = fillSlots(word.patterns[index], pending, piped);
     return { kind: "compare", op: word.op, left, right, pos: firstPos(pending, left), opPos: token.pos };
@@ -1044,6 +1049,9 @@ class LineParser {
 
     switch (token.kind) {
       case "word":
+        if (token.text === "真" || token.text === "偽") {
+          return { kind: "bool", value: token.text === "真", pos: token.pos };
+        }
         return { kind: "input", pos: token.pos };
       case "string":
         return { kind: "string", value: token.text, pos: token.pos };
@@ -1210,7 +1218,7 @@ function isPrimaryStart(token: Token): boolean {
     case "name":
       return true;
     case "word":
-      return token.text === "入力";
+      return token.text === "入力" || token.text === "真" || token.text === "偽";
     case "symbol":
       return token.text === "(";
     default:

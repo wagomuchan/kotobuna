@@ -393,6 +393,10 @@ class Emitter {
         return intLiteral(expr.value, expr.type);
       case "float":
         return expr.text;
+      case "bool":
+        return expr.value ? "true" : "false";
+      case "not":
+        return `(!${this.emitExpr(expr.operand)})`;
       case "variable":
         return cName(expr.variable);
       case "index":
@@ -461,6 +465,7 @@ function containsCall(expr: TypedExpr): boolean {
     case "logic":
       return containsCall(expr.left) || containsCall(expr.right);
     case "negate":
+    case "not":
       return containsCall(expr.operand);
     case "convert":
       return containsCall(expr.value);
@@ -476,6 +481,7 @@ function isPure(expr: TypedExpr): boolean {
   return (
     expr.kind === "int" ||
     expr.kind === "float" ||
+    expr.kind === "bool" ||
     expr.kind === "string" ||
     expr.kind === "variable" ||
     expr.kind === "length"

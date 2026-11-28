@@ -21,6 +21,20 @@ export interface DecimalLiteral {
   pos: Position;
 }
 
+// 「真」「偽」
+export interface BoolLiteral {
+  kind: "bool";
+  value: boolean;
+  pos: Position;
+}
+
+// 「「合格」でない」のような打ち消し
+export interface NotExpr {
+  kind: "not";
+  operand: Expr;
+  pos: Position;
+}
+
 // 「」で囲んだ名前
 export interface NameRef {
   kind: "name";
@@ -117,6 +131,8 @@ export type Expr =
   | StringLiteral
   | NumberLiteral
   | DecimalLiteral
+  | BoolLiteral
+  | NotExpr
   | NameRef
   | BinaryExpr
   | NegateExpr

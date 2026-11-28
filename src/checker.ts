@@ -64,6 +64,8 @@ export type TypedExpr =
   | { kind: "string"; type: "string"; value: string }
   | { kind: "int"; type: IntType; value: bigint }
   | { kind: "float"; type: "float64"; value: number; text: string }
+  | { kind: "bool"; type: "bool"; value: boolean }
+  | { kind: "not"; type: "bool"; operand: TypedExpr }
   | { kind: "variable"; type: Type; variable: Variable }
   | { kind: "index"; type: ScalarType; variable: Variable; index: TypedExpr; pos: Position }
   | { kind: "length"; type: "int32"; variable: Variable }
@@ -167,6 +169,7 @@ const DECLARABLE_TYPES = new Map<string, ScalarType>([
   ["整数", "int32"],
   ["64ビット整数", "int64"],
   ["小数", "float64"],
+  ["真偽", "bool"],
 ]);
 
 const INT32_MIN = -2147483648n;
@@ -559,9 +562,6 @@ class Checker {
       throw new KotobunaError("「表示」には、表示するものを「を」で渡してください", statement.pos);
     }
     const value = this.checkExpr(target);
-    if (value.type === "bool") {
-      throw new KotobunaError("真偽を表示する方法は、まだ決まっていません", target.pos);
-    }
     if (typeof value.type !== "string") {
       throw new KotobunaError("配列をそのまま表示する方法は、まだ決まっていません", target.pos);
     }
@@ -617,6 +617,9 @@ class Checker {
   // 変数や配列の要素に入れる値。「入力」は入れる先の型で読むので、ここでだけ使える
   // name はエラーで見せる、入れる先の名前
   private checkValueFor(type: Type, expr: Expr, name: string, allowInput = true): TypedExpr {
+    if (allowInput && expr.kind === "input" && type === "bool") {
+      throw new KotobunaError("真偽は入力から読めません", expr.pos);
+    }
     if (allowInput && expr.kind === "input" && typeof type === "string") {
       return { kind: "input", type, pos: expr.pos };
     }
@@ -636,6 +639,15 @@ class Checker {
         return checkInt(expr.value, expr.text, expr.pos);
       case "decimal":
         return { kind: "float", type: "float64", value: expr.value, text: expr.text };
+      case "bool":
+        return { kind: "bool", type: "bool", value: expr.value };
+      case "not": {
+        const operand = this.checkExpr(expr.operand);
+        if (operand.type !== "bool") {
+          throw new KotobunaError(`${typeLabel(operand.type)}は打ち消せません（「でない」は真偽や条件につけます）`, expr.pos);
+        }
+        return { kind: "not", type: "bool", operand };
+      }
       case "name": {
         const variable = this.lookup(expr.name, expr.pos);
         variable.read = true;
@@ -724,9 +736,6 @@ class Checker {
   private checkCompare(op: CompareOperator, leftExpr: Expr, rightExpr: Expr, pos: Position): TypedExpr {
     const left = this.checkExpr(leftExpr);
     const right = this.checkExpr(rightExpr);
-    if (left.type === "bool" || right.type === "bool") {
-      throw new KotobunaError("真偽を比べる方法は、まだ決まっていません", pos);
-    }
     if (typeof left.type !== "string" || typeof right.type !== "string") {
       throw new KotobunaError("配列をまるごと比べる方法は、まだ決まっていません", pos);
     }
@@ -739,8 +748,8 @@ class Checker {
         pos,
       });
     }
-    if (left.type === "string" && op !== "=" && op !== "≠") {
-      throw new KotobunaError("文字列は、等しいか等しくないかだけ比べられます", pos);
+    if ((left.type === "string" || left.type === "bool") && op !== "=" && op !== "≠") {
+      throw new KotobunaError(`${typeLabel(left.type)}は、等しいか等しくないかだけ比べられます`, pos);
     }
     return { kind: "compare", type: "bool", op, left, right };
   }
