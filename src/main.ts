@@ -40,6 +40,9 @@ function main(args: string[]): number {
     console.error(result.error);
     return 1;
   }
+  for (const warning of result.warnings) {
+    console.error(warning);
+  }
   if (output === null) {
     process.stdout.write(result.c);
   } else {

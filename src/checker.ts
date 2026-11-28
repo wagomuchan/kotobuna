@@ -13,7 +13,7 @@ import type {
   Program,
   Statement,
 } from "./ast.ts";
-import { KotobunaError, type Position } from "./error.ts";
+import { KotobunaError, type KotobunaWarning, type Position } from "./error.ts";
 
 // 型チェックを済ませたあとの形。C の出力はこれだけを見る
 
@@ -107,11 +107,13 @@ const DECLARABLE_TYPES = new Map<string, ScalarType>([["整数", "int32"]]);
 const INT32_MIN = -2147483648n;
 const INT32_MAX = 2147483647n;
 
-export function check(program: Program): TypedProgram {
-  return new Checker().checkProgram(program);
+export function check(program: Program): { program: TypedProgram; warnings: KotobunaWarning[] } {
+  const checker = new Checker();
+  return { program: checker.checkProgram(program), warnings: checker.warnings };
 }
 
 class Checker {
+  readonly warnings: KotobunaWarning[] = [];
   // 字下げの深さごとの変数。後ろほど内側
   private readonly scopes: Map<string, { variable: Variable; line: number }>[] = [new Map()];
   private loopDepth = 0; // いくつの繰り返しの中にいるか

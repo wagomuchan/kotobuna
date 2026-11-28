@@ -1,6 +1,7 @@
 // すべてのテストを「.kb → C → gcc → 実行 → 出力を比べる」の流れで確かめる
 //
 // tests/ok/名前.kb   正しく動くプログラム。名前.in を標準入力に渡し、出力を 名前.out と比べる
+//                    警告は 名前.warn と比べる（なければ、警告が出ないことを確かめる）
 // tests/err/名前.kb  エラーになるべきプログラム。エラーメッセージを 名前.err と比べる
 //                    コンパイルが通った場合は、実行時のエラー（標準エラー出力）を比べる
 
@@ -34,7 +35,10 @@ function listCases(kind: "ok" | "err"): string[] {
     .sort();
 }
 
-type Built = { ok: true; exe: string } | { ok: false; compileError: string } | { ok: false; gccError: string };
+type Built =
+  | { ok: true; exe: string; warnings: string[] }
+  | { ok: false; compileError: string }
+  | { ok: false; gccError: string };
 
 function build(kind: "ok" | "err", name: string): Built {
   const source = readFileSync(join(testsDir, kind, `${name}.kb`), "utf8");
@@ -50,7 +54,7 @@ function build(kind: "ok" | "err", name: string): Built {
   if (gcc.status !== 0) {
     return { ok: false, gccError: gcc.stderr };
   }
-  return { ok: true, exe };
+  return { ok: true, exe, warnings: result.warnings };
 }
 
 function run(exe: string, input: string) {
@@ -63,6 +67,12 @@ function runOkCase(name: string): Result {
     return "compileError" in built
       ? `コンパイルできませんでした\n${built.compileError}`
       : `gcc が通りませんでした\n${built.gccError}`;
+  }
+
+  const expectedWarnings = readIfExists(join(testsDir, "ok", `${name}.warn`)) ?? "";
+  const warnings = built.warnings.join("\n");
+  if (!sameText(warnings, expectedWarnings)) {
+    return `警告が違います\n${showDiff(expectedWarnings, warnings)}`;
   }
 
   const input = readIfExists(join(testsDir, "ok", `${name}.in`)) ?? "";
