@@ -143,6 +143,10 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 
 符号なし整数は第一版には入れません。符号ありとの比較や引き算で間違えやすく、認識のずれを防ぐという方針と合わないためです。
 
+- 整数と６４ビット整数を混ぜて計算したり、整数を６４ビット整数の変数に入れたりすると、整数は自動で６４ビット整数にそろえる。値が変わることがないため。逆向き（６４ビット整数を整数に）は自動ではしない
+- `１００` のような数そのものは、どちらの型にもなれる（`６４ビット整数の「x」は３００００００００００` のように、整数に入らない数も書ける）
+- 型を変えるときは「「合計」を整数に変換して表示」「整数の「x」は「合計」を整数に変換した答え」のように書く。変換先の型に入りきらない値なら、実行中に日本語のエラーで止める。「変換」は最初から用意された言葉なので、自分で作る関数の名前には使えない
+
 ### 文字列
 
 - 第一版：” で書いた決まった文字列だけを使える。表示や比較はできるが、つなげたり書き換えたりはできない
@@ -511,7 +515,7 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 - **Tokenizing**: Anything in 「」 is a variable name and may contain any characters, including hiragana. A bare run of kanji and katakana is a function name, a type or a reserved word; function names are not enclosed. 個, 番目 and 回 right after a number are counters. Hiragana is split by longest match against particles and reserved words. A reserved word with kanji may also be written in hiragana only when ordinary Japanese also writes it that way (currently かける, わる, あまり, こえる, くり返す／くりかえす, かつ and または).
 - **Reserved words**: kept to a minimum — control (もし, なら, 違えば, 繰り返す, 間, 抜ける, 返す, とは, にする), arithmetic (足す, 加える, 引く, かける, 割る, 増やす, 減らす, 余り, also in hiragana), comparison (等しい, 同じ, 違う, 大きい, 小さい, 超える, 以上, 以下, 未満, でない, かつ, または, もしくは), counters (個, 番目, 回), types (整数, ６４ビット整数, 小数, 真偽, 文字), values (真, 偽), and AI box words (おまかせ, 例, 時間). Features like 表示 (print), 入力 (input), 和・積・商 (sum, product, quotient) and 個数・長さ・サイズ (length of an array) are built-in, not reserved words.
 - **Comments**: `＃` for a line, and lines of `＃＃＃` to enclose a block. Comments are for humans and are never sent to AI.
-- **Types**: strict and fixed-width — 整数 = `int32_t`, ６４ビット整数 = `int64_t`, 小数 = `double`, 真偽 = `bool`, 文字 = `char32_t` (holds one Japanese character). Unsigned integers are left out of the first version because they invite mistakes.
+- **Types**: strict and fixed-width — 整数 = `int32_t`, ６４ビット整数 = `int64_t`, 小数 = `double`, 真偽 = `bool`, 文字 = `char32_t` (holds one Japanese character). Unsigned integers are left out of the first version because they invite mistakes. 整数 is widened to ６４ビット整数 automatically when they are mixed (never the other way); number literals fit either type. Conversions are written 「「合計」を整数に変換して表示」 or 「〜を整数に変換した答え」, and a value that does not fit stops the program with a Japanese error.
 - **Strings**: version 1 supports only string literals; version 2 adds a string type whose length is always counted in characters.
 - **Variables**: declared as 「型の「名前」は値」 (e.g. 整数の「個数」は３) and reassigned with 「「名前」を値にする」. A variable must always be given an initial value. A variable created inside an indented block can be used only inside it, and a variable may not reuse the name of a variable from an outer block.
 - **Printing**: 表示 prints a value followed by a newline.
