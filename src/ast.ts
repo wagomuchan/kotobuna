@@ -56,6 +56,15 @@ export interface IndexExpr {
   counterPos: Position; // 「番目」の場所
 }
 
+// 「「A」の個数」「「A」の長さ」「「A」のサイズ」
+export interface LengthExpr {
+  kind: "length";
+  array: Expr;
+  word: string;
+  pos: Position; // 配列の場所
+  wordPos: Position; // 「個数」などの場所
+}
+
 export type CompareOperator = "=" | "≠" | "<" | ">" | "≤" | "≥";
 
 // 「「a」＞０」「「a」が０より大きい」のような比べる式
@@ -88,6 +97,7 @@ export type Expr =
   | NegateExpr
   | InputExpr
   | IndexExpr
+  | LengthExpr
   | CompareExpr
   | LogicExpr;
 

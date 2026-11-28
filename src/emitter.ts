@@ -690,6 +690,8 @@ class Emitter {
         return cName(expr.variable);
       case "index":
         return `(*${this.emitAt(expr.variable, expr.index, expr.pos)})`;
+      case "length":
+        return `${cName(expr.variable)}.length`;
       case "negate":
         return `${this.use("kb_neg_int32")}(${this.emitExpr(expr.operand)}, ${positionArgs(expr.pos)})`;
       case "input": {

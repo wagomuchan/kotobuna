@@ -872,15 +872,23 @@ class LineParser {
   }
 
   // 「「A」の「i」番目」。「の」のあとに式と「番目」が続くときだけ、配列の要素として読む
+  // 「「A」の個数」「「A」の長さ」「「A」のサイズ」も、ここで読む
   private parseIndexes(array: NameRef): Expr {
     let result: Expr = array;
-    while (this.atIndexAccess()) {
-      this.index++; // 「の」
-      const index = this.parseExpr();
-      const counter = this.next(); // 「番目」
-      result = { kind: "index", array: result, index, pos: array.pos, counterPos: counter.pos } satisfies IndexExpr;
+    while (true) {
+      if (this.atIndexAccess()) {
+        this.index++; // 「の」
+        const index = this.parseExpr();
+        const counter = this.next(); // 「番目」
+        result = { kind: "index", array: result, index, pos: array.pos, counterPos: counter.pos } satisfies IndexExpr;
+      } else if (isGrammar(this.peek(), "の") && isLengthWord(this.tokens.at(this.index + 1))) {
+        this.index++; // 「の」
+        const word = this.next();
+        result = { kind: "length", array: result, word: word.surface, pos: array.pos, wordPos: word.pos };
+      } else {
+        return result;
+      }
     }
-    return result;
   }
 
   private atIndexAccess(): boolean {
@@ -893,7 +901,9 @@ class LineParser {
       if (depth === 0 && isGrammar(token, "番目")) {
         return i > this.index + 1;
       }
-      if (isSymbol(token, "(")) {
+      if (isGrammar(token, "の") && isLengthWord(this.tokens.at(i + 1))) {
+        i++; // 「「A」の「A」の長さ番目」のように、番号に個数を使うとき
+      } else if (isSymbol(token, "(")) {
         depth++;
       } else if (isSymbol(token, ")")) {
         if (depth === 0) {
@@ -959,6 +969,10 @@ class LineParser {
 
 function isGrammar(token: Token | undefined, text: string): boolean {
   return token !== undefined && token.kind === "grammar" && token.text === text;
+}
+
+function isLengthWord(token: Token | undefined): boolean {
+  return isWord(token, "個数") || isWord(token, "サイズ") || isGrammar(token, "長さ");
 }
 
 // 記号の式に出てくるトークン

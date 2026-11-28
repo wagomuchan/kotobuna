@@ -40,6 +40,7 @@ export type TypedExpr =
   | { kind: "int"; type: "int32"; value: bigint }
   | { kind: "variable"; type: Type; variable: Variable }
   | { kind: "index"; type: ScalarType; variable: Variable; index: TypedExpr; pos: Position }
+  | { kind: "length"; type: "int32"; variable: Variable }
   | { kind: "binary"; type: "int32"; op: BinaryOperator; left: TypedExpr; right: TypedExpr; pos: Position }
   | { kind: "negate"; type: "int32"; operand: TypedExpr; pos: Position }
   | { kind: "input"; type: ScalarType; pos: Position }
@@ -372,6 +373,17 @@ class Checker {
       }
       case "index":
         return this.checkIndex(expr);
+      case "length": {
+        if (expr.array.kind !== "name") {
+          throw new KotobunaError("配列の中に配列を入れる書き方は、まだ使えません", expr.wordPos);
+        }
+        const variable = this.lookup(expr.array.name, expr.array.pos);
+        if (typeof variable.type === "string") {
+          throw new KotobunaError(`「${variable.name}」は配列ではないので、「${expr.word}」は使えません`, expr.wordPos);
+        }
+        variable.read = true;
+        return { kind: "length", type: "int32", variable };
+      }
       case "negate":
         // －２１４７４８３６４８ は、ひとつの数として読む
         if (expr.operand.kind === "number") {
