@@ -9,6 +9,8 @@ import type {
   DeclareStatement,
   Expr,
   ForStatement,
+  FunctionDefinition,
+  FunctionParam,
   IfBranch,
   IfStatement,
   IndexExpr,
@@ -16,6 +18,7 @@ import type {
   NameRef,
   Program,
   RepeatStatement,
+  ReturnStatement,
   Statement,
 } from "./ast.ts";
 import { KotobunaError, type Position } from "./error.ts";
@@ -41,22 +44,49 @@ const COMPARE_SYMBOLS = new Set<string>(["=", "≠", "<", ">", "≤", "≥"]);
 const AMBIGUOUS_ORDER =
   "記号の計算と言葉の計算のどちらを先にするか、二通りに取れます。先に計算したいほうを（）で囲んでください";
 const CONTINUE_WORDS = new Set(["飛ばす", "次へ", "続ける"]);
+const PARAM_PARTICLES = new Set(["を", "に", "と", "から", "で", "まで", "より"]);
+const FUNCTION_USAGE =
+  "関数を作るときは「整数の「x」を二乗して整数を返すとは」か「整数の「N」を順番表示するとは」のように書いてください";
+
+// 関数の名前と、引数の助詞。「５を二乗した答え」で、前に書いた値のどれが引数かを決めるのに使う
+type Signatures = Map<string, Set<string>>;
 const FOR_USAGE = "数えながら繰り返すときは「整数の「i」を１から「N」まで繰り返す」のように書いてください";
 
 const AMBIGUOUS_LOGIC =
   "「かつ」と「または」のどちらを先にまとめるか、二通りに取れます。先にまとめたいほうを（）で囲んでください";
 
 export function parse(lines: Line[]): Program {
-  return { statements: new BlockReader(lines).parseBlock(0) };
+  const reader = new BlockReader(lines, readSignatures(lines));
+  const statements = reader.parseBlock(0);
+  return { functions: reader.functions, statements };
+}
+
+// 関数は定義の前でも呼べるので、先に定義の行だけを読んでおく
+function readSignatures(lines: Line[]): Signatures {
+  const signatures: Signatures = new Map();
+  for (const line of lines) {
+    if (line.indent === 0 && isFunctionHeader(line)) {
+      const header = new LineParser(line.tokens, signatures).parseFunctionHeader();
+      signatures.set(header.name, new Set(header.params.map((param) => param.particle)));
+    }
+  }
+  return signatures;
+}
+
+function isFunctionHeader(line: Line): boolean {
+  return isGrammar(line.tokens[line.tokens.length - 1], "とは");
 }
 
 // 字下げを見て、行をまとまりに分けて読む
 class BlockReader {
   private readonly lines: Line[];
+  private readonly signatures: Signatures;
   private index = 0;
+  readonly functions: FunctionDefinition[] = [];
 
-  constructor(lines: Line[]) {
+  constructor(lines: Line[], signatures: Signatures) {
     this.lines = lines;
+    this.signatures = signatures;
   }
 
   parseBlock(indent: number): Statement[] {
@@ -69,9 +99,28 @@ class BlockReader {
       if (line.indent > indent) {
         throw new KotobunaError("ここで字下げはできません", { line: line.lineNumber, column: 1 });
       }
-      statements.push(this.parseStatement(line, indent));
+      if (isFunctionHeader(line)) {
+        this.parseFunction(line, indent, statements.length);
+      } else {
+        statements.push(this.parseStatement(line, indent));
+      }
     }
     return statements;
+  }
+
+  // 関数の定義。いちばん外でだけ作れる
+  private parseFunction(line: Line, indent: number, order: number): void {
+    if (indent > 0) {
+      throw new KotobunaError("関数は、いちばん外（字下げしていないところ）でだけ作れます", line.tokens[0].pos);
+    }
+    const header = this.lineParser(line.tokens).parseFunctionHeader();
+    this.index++;
+    const toha = line.tokens[line.tokens.length - 1];
+    this.functions.push({ ...header, body: this.parseBody(indent, toha), order });
+  }
+
+  private lineParser(tokens: Token[], start = 0): LineParser {
+    return new LineParser(tokens, this.signatures, start);
   }
 
   private parseStatement(line: Line, indent: number): Statement {
@@ -84,17 +133,17 @@ class BlockReader {
       throw new KotobunaError(`「${first.surface}」の前に、同じ深さの「もし」がありません`, first.pos);
     }
     if (isGrammar(last, "繰り返す")) {
-      const header = new LineParser(line.tokens).parseLoopHeader();
+      const header = this.lineParser(line.tokens).parseLoopHeader();
       this.index++;
       return { ...header, body: this.parseBody(indent, last) };
     }
     if (isWord(last, "間")) {
-      const condition = new LineParser(line.tokens).parseWhileHeader();
+      const condition = this.lineParser(line.tokens).parseWhileHeader();
       this.index++;
       return { kind: "while", condition, body: this.parseBody(indent, last), pos: first.pos };
     }
     this.index++;
-    return new LineParser(line.tokens).parseStatement();
+    return this.lineParser(line.tokens).parseStatement();
   }
 
   // もし〜なら／違えばもし〜なら／違えば
@@ -128,7 +177,7 @@ class BlockReader {
   // start は条件が始まるトークンの位置。その前のトークンが「もし」
   private parseBranch(line: Line, start: number, indent: number): IfBranch {
     const head = line.tokens[start - 1];
-    const condition = new LineParser(line.tokens, start).parseIfCondition(head);
+    const condition = this.lineParser(line.tokens, start).parseIfCondition(head);
     this.index++;
     return { condition, body: this.parseBody(indent, head), pos: head.pos };
   }
@@ -152,11 +201,13 @@ interface Piped {
 // 一行の中を読む
 class LineParser {
   private readonly tokens: Token[];
+  private readonly signatures: Signatures;
   private index: number;
   private readonly openParens: Token[] = []; // 今読んでいるかっこ
 
-  constructor(tokens: Token[], start = 0) {
+  constructor(tokens: Token[], signatures: Signatures, start = 0) {
     this.tokens = tokens;
+    this.signatures = signatures;
     this.index = start;
   }
 
@@ -168,6 +219,11 @@ class LineParser {
     if (this.isArrayDeclaration()) {
       return this.parseArrayDeclaration();
     }
+    if (isGrammar(first, "終わる")) {
+      this.index++;
+      this.expectEnd(`「${first.surface}」のあとには何も書けません`);
+      return { kind: "return", value: null, word: first.surface, pos: first.pos };
+    }
     if (isGrammar(first, "抜ける") || (first.kind === "grammar" && CONTINUE_WORDS.has(first.text))) {
       this.index++;
       this.expectEnd(`「${first.surface}」のあとには何も書けません`);
@@ -175,6 +231,76 @@ class LineParser {
       return { kind, word: first.surface, pos: first.pos };
     }
     return this.parseSentence();
+  }
+
+  // 「型の「名前」＋助詞」が並んで、関数の名前、「して〇〇を返すとは」か「するとは」
+  parseFunctionHeader(): Omit<FunctionDefinition, "body" | "order"> {
+    const params: FunctionParam[] = [];
+    while (this.atTypeAndNo()) {
+      const typeToken = this.next();
+      this.next(); // 「の」
+      let array = false;
+      if (isWord(this.peek(), "配列") && isGrammar(this.tokens.at(this.index + 1), "の")) {
+        array = true;
+        this.index += 2;
+      }
+      const nameToken = this.peek();
+      if (nameToken === undefined || nameToken.kind !== "name") {
+        throw new KotobunaError(FUNCTION_USAGE, (nameToken ?? typeToken).pos);
+      }
+      this.index++;
+      const particle = this.peek();
+      if (particle === undefined || particle.kind !== "grammar" || !PARAM_PARTICLES.has(particle.text)) {
+        throw new KotobunaError(
+          `引数の「${nameToken.text}」のあとに、を・に・と・から・で・まで・より のどれかの助詞が必要です`,
+          (particle ?? nameToken).pos,
+        );
+      }
+      if (params.some((param) => param.particle === particle.text)) {
+        throw new KotobunaError(`引数の助詞「${particle.text}」が二つあります。一つの関数では、同じ助詞は一度しか使えません`, particle.pos);
+      }
+      this.index++;
+      params.push({
+        typeName: typeToken.text,
+        typePos: typeToken.pos,
+        array,
+        name: nameToken.text,
+        namePos: nameToken.pos,
+        particle: particle.text,
+        particlePos: particle.pos,
+      });
+    }
+
+    const nameToken = this.peek();
+    if (nameToken === undefined || nameToken.kind !== "word") {
+      throw new KotobunaError(FUNCTION_USAGE, (nameToken ?? this.tokens[0]).pos);
+    }
+    this.index++;
+
+    let returnType: FunctionDefinition["returnType"] = null;
+    if (isGrammar(this.peek(), "して")) {
+      this.index++;
+      const typeToken = this.peek();
+      if (typeToken === undefined || typeToken.kind !== "word" || !TYPE_NAMES.has(typeToken.text)) {
+        throw new KotobunaError("「して」のあとに、返す値の型が必要です（例：〜して整数を返すとは）", (typeToken ?? nameToken).pos);
+      }
+      this.index++;
+      if (isGrammar(this.peek(), "の") && isWord(this.tokens.at(this.index + 1), "配列")) {
+        throw new KotobunaError("配列を返す関数は、まだ作れません", typeToken.pos);
+      }
+      this.expectGrammar("を", FUNCTION_USAGE);
+      this.expectGrammar("返す", FUNCTION_USAGE);
+      returnType = { typeName: typeToken.text, pos: typeToken.pos };
+    } else {
+      this.expectGrammar("する", FUNCTION_USAGE);
+    }
+    this.expectGrammar("とは", FUNCTION_USAGE);
+    return { name: nameToken.text, namePos: nameToken.pos, params, returnType };
+  }
+
+  private atTypeAndNo(): boolean {
+    const token = this.peek();
+    return token !== undefined && token.kind === "word" && TYPE_NAMES.has(token.text) && isGrammar(this.tokens.at(this.index + 1), "の");
   }
 
   // 「５回繰り返す」か「整数の「i」を１から「N」まで繰り返す」
@@ -448,7 +574,20 @@ class LineParser {
           token.pos,
         );
       }
+      if (isGrammar(token, "返す")) {
+        this.expectEnd(`「${token.surface}」のあとには何も書けません`);
+        return finishReturn(pending, piped, token);
+      }
       if (token.kind === "word") {
+        if (isGrammar(this.peek(), "して")) {
+          this.index++;
+          piped = { value: { kind: "call", name: token.text, args: pending, piped: piped?.value ?? null, pos: token.pos }, token };
+          pending = [];
+          continue;
+        }
+        if (isGrammar(this.peek(), "する")) {
+          this.index++;
+        }
         this.expectEnd(`「${token.surface}」のあとには何も書けません`);
         return { kind: "call", name: token.text, args: pending, piped: piped?.value ?? null, pos: token.pos };
       }
@@ -627,6 +766,12 @@ class LineParser {
         pending = [];
         continue;
       }
+      if (token.kind === "word" && isGrammar(this.peek(), "して")) {
+        this.index++;
+        piped = { value: { kind: "call", name: token.text, args: pending, piped: piped?.value ?? null, pos: token.pos }, token };
+        pending = [];
+        continue;
+      }
       throw this.fail(`「${token.surface}」はここでは使えません`, token.pos);
     }
   }
@@ -708,6 +853,12 @@ class LineParser {
     const pending: Argument[] = [];
     while (true) {
       const token = this.peek();
+      if (token !== undefined && token.kind === "word" && isGrammar(this.tokens.at(this.index + 1), "して")) {
+        throw new KotobunaError(
+          `ここでは「${token.surface}して」は使えません。値にしたいときは「〜${token.surface}した答え」の形を使ってください`,
+          token.pos,
+        );
+      }
       if (token !== undefined && token.kind === "grammar" && (CALC_VERBS.has(token.text) || TE_FORMS.has(token.text))) {
         throw new KotobunaError(
           `ここでは「${token.surface}」は使えません。値にしたいときは「「a」と「b」の和」のような書き方を使ってください`,
@@ -731,14 +882,30 @@ class LineParser {
   // 値を一つ読む。「割った余り」や「和」のときは、前に書いた「値＋助詞」から値を作る
   private parseValue(pending: Argument[]): Expr {
     const token = this.peek();
-    if (token !== undefined && isNounStart(token)) {
+    if (token !== undefined && this.atNounStart()) {
       return this.parseExpr(this.parseNoun(pending));
     }
     return this.parseExpr();
   }
 
+  // 「割った余り」「和」「積」「割った商」と、「〜した答え」「〜した結果」「〜した値」
+  private atNounStart(): boolean {
+    const token = this.peek();
+    if (token === undefined) {
+      return false;
+    }
+    if (token.kind === "word" && isGrammar(this.tokens.at(this.index + 1), "した")) {
+      return isAnswerWord(this.tokens.at(this.index + 2));
+    }
+    return isNounStart(token);
+  }
+
   private parseNoun(pending: Argument[]): Expr {
     const token = this.next();
+    if (token.kind === "word" && isGrammar(this.peek(), "した")) {
+      this.index += 2; // 「した」「答え」
+      return this.parseCallNoun(token, pending);
+    }
     const noun = this.readNoun(token);
 
     // 前に書いた「値＋助詞」のうち、後ろのものから使う
@@ -770,6 +937,26 @@ class LineParser {
       opPos: token.pos,
       grouped: true,
     };
+  }
+
+  // 「５を二乗した答え」。前に書いた「値＋助詞」のうち、その関数の助詞のものを後ろから使う
+  private parseCallNoun(token: Token, pending: Argument[]): Expr {
+    const particles = this.signatures.get(token.text);
+    const args: Argument[] = [];
+    while (pending.length > 0) {
+      const last = pending[pending.length - 1];
+      // 知らない関数のときは全部使う（型チェックで「という関数はありません」にする）
+      const usable = particles === undefined || particles.has(last.particle);
+      if (!usable || args.some((arg) => arg.particle === last.particle)) {
+        break;
+      }
+      args.unshift(last);
+      pending.pop();
+    }
+    if (args.length > 0 && isBareCalc(args[0].value)) {
+      throw new KotobunaError(AMBIGUOUS_ORDER, args[0].value.pos);
+    }
+    return { kind: "call", name: token.text, args, piped: null, pos: token.pos };
   }
 
   // 「割った余り」「割ったときの余り」「割った商」「和」「積」
@@ -940,7 +1127,7 @@ class LineParser {
 
   private atValueStart(): boolean {
     const token = this.peek();
-    return token !== undefined && (isPrimaryStart(token) || isSymbol(token, "-") || isNounStart(token));
+    return token !== undefined && (isPrimaryStart(token) || isSymbol(token, "-") || this.atNounStart());
   }
 
   private matchSymbol(symbols: string[]): Token | null {
@@ -1013,6 +1200,24 @@ function isPrimaryStart(token: Token): boolean {
     default:
       return false;
   }
+}
+
+function isAnswerWord(token: Token | undefined): boolean {
+  return isGrammar(token, "答え") || isWord(token, "結果") || isWord(token, "値");
+}
+
+// 「返す」の値は、「を」の値か「〜して」の答えのどちらか一つ
+function finishReturn(pending: Argument[], piped: Piped | null, token: Token): ReturnStatement {
+  if (pending.length === 0 && piped !== null) {
+    return { kind: "return", value: piped.value, word: token.surface, pos: token.pos };
+  }
+  if (pending.length === 1 && pending[0].particle === "を" && piped === null) {
+    return { kind: "return", value: pending[0].value, word: token.surface, pos: token.pos };
+  }
+  if (pending.length === 0) {
+    throw new KotobunaError("何を返すのかがありません（例：「x」を返す）", token.pos);
+  }
+  throw new KotobunaError("返す値は、「「x」を返す」のように一つだけ「を」で書いてください", token.pos);
 }
 
 function isNounStart(token: Token): boolean {

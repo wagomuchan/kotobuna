@@ -65,6 +65,15 @@ export interface LengthExpr {
   wordPos: Position; // 「個数」などの場所
 }
 
+// 「５を二乗した答え」「５００を税込計算して」のような、自分で作った関数を呼ぶ式
+export interface CallExpr {
+  kind: "call";
+  name: string;
+  args: Argument[];
+  piped: Expr | null; // 「〜して」で渡された答え
+  pos: Position; // 関数の名前の場所
+}
+
 export type CompareOperator = "=" | "≠" | "<" | ">" | "≤" | "≥";
 
 // 「「a」＞０」「「a」が０より大きい」のような比べる式
@@ -98,6 +107,7 @@ export type Expr =
   | InputExpr
   | IndexExpr
   | LengthExpr
+  | CallExpr
   | CompareExpr
   | LogicExpr;
 
@@ -202,7 +212,37 @@ export interface ContinueStatement {
   pos: Position;
 }
 
+// 「「x」を返す」と、値を返さない関数の「終わる」（value は null）
+export interface ReturnStatement {
+  kind: "return";
+  value: Expr | null;
+  word: string;
+  pos: Position;
+}
+
+// 引数。「整数の「x」を」「整数の配列の「A」に」
+export interface FunctionParam {
+  typeName: string;
+  typePos: Position;
+  array: boolean;
+  name: string;
+  namePos: Position;
+  particle: string;
+  particlePos: Position;
+}
+
+// 「〜して整数を返すとは」「〜するとは」で作る関数
+export interface FunctionDefinition {
+  name: string;
+  namePos: Position;
+  params: FunctionParam[];
+  returnType: { typeName: string; pos: Position } | null; // 値を返さない関数は null
+  body: Statement[];
+  order: number; // いちばん外の文のうち、この定義より前にあった数
+}
+
 export type Statement =
+  | ReturnStatement
   | CallStatement
   | DeclareStatement
   | ArrayDeclareStatement
@@ -215,5 +255,6 @@ export type Statement =
   | ContinueStatement;
 
 export interface Program {
+  functions: FunctionDefinition[];
   statements: Statement[];
 }

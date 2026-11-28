@@ -1,4 +1,5 @@
 import type {
+  Argument,
   ArrayDeclareStatement,
   AssignStatement,
   BinaryOperator,
@@ -7,6 +8,7 @@ import type {
   DeclareStatement,
   Expr,
   ForStatement,
+  FunctionDefinition,
   IfStatement,
   IndexExpr,
   LogicOperator,
@@ -32,7 +34,28 @@ export interface Variable {
   name: string;
   type: Type;
   read: boolean; // 一度でも値を読んだか。読まない変数は、C で警告が出ないようにする
-  counter: boolean; // 繰り返しで数えるための変数か。繰り返しの中では書き換えられない
+  readonly: "counter" | "parameter" | null; // 繰り返しで数える変数と引数は、書き換えられない
+}
+
+// 関数。引数は定義に書いた順
+export interface FunctionInfo {
+  name: string;
+  params: { name: string; type: Type; particle: string }[];
+  returnType: ScalarType | null; // 値を返さない関数は null
+}
+
+// 関数を呼ぶところ。args は、計算する順（「〜して」の答え、そのあとソースに書いた順）
+export interface TypedCall {
+  function: FunctionInfo;
+  args: { paramIndex: number; value: TypedExpr }[];
+}
+
+export interface TypedFunction {
+  info: FunctionInfo;
+  params: Variable[];
+  body: TypedStatement[];
+  mayEndWithoutReturn: boolean; // 「返す」を通らずに終わる道があるか
+  pos: Position;
 }
 
 export type TypedExpr =
@@ -41,6 +64,7 @@ export type TypedExpr =
   | { kind: "variable"; type: Type; variable: Variable }
   | { kind: "index"; type: ScalarType; variable: Variable; index: TypedExpr; pos: Position }
   | { kind: "length"; type: "int32"; variable: Variable }
+  | { kind: "call"; type: ScalarType; call: TypedCall }
   | { kind: "binary"; type: "int32"; op: BinaryOperator; left: TypedExpr; right: TypedExpr; pos: Position }
   | { kind: "negate"; type: "int32"; operand: TypedExpr; pos: Position }
   | { kind: "input"; type: ScalarType; pos: Position }
@@ -63,6 +87,8 @@ export type TypedStatement =
   | { kind: "declareArray"; variable: Variable; size: TypedExpr; value: TypedExpr | null; line: number; pos: Position }
   | { kind: "assign"; target: TypedTarget; value: TypedExpr; line: number }
   | { kind: "print"; value: TypedExpr; line: number }
+  | { kind: "call"; call: TypedCall; line: number }
+  | { kind: "return"; value: TypedExpr | null; line: number }
   | { kind: "if"; branches: TypedBranch[]; elseBody: TypedStatement[] | null }
   | { kind: "repeat"; count: TypedExpr; body: TypedStatement[]; line: number; pos: Position }
   | {
@@ -81,6 +107,7 @@ export type TypedStatement =
   | { kind: "continue"; line: number };
 
 export interface TypedProgram {
+  functions: TypedFunction[];
   statements: TypedStatement[];
 }
 
@@ -101,6 +128,12 @@ function sameType(a: Type, b: Type): boolean {
   return a.element === b.element;
 }
 
+// 最初から用意されている言葉。自分で作る関数の名前には使えない
+const BUILTIN_NAMES = new Set([
+  "表示", "入力", "和", "積", "商", "個数", "サイズ", "結果", "値", "配列", "間", "以上", "以下", "未満",
+  "整数", "64ビット整数", "小数", "真偽", "文字",
+]);
+
 // 変数を作るときに書ける型
 const DECLARABLE_TYPES = new Map<string, ScalarType>([["整数", "int32"]]);
 
@@ -115,11 +148,91 @@ export function check(program: Program): { program: TypedProgram; warnings: Koto
 class Checker {
   readonly warnings: KotobunaWarning[] = [];
   // 字下げの深さごとの変数。後ろほど内側
-  private readonly scopes: Map<string, { variable: Variable; line: number }>[] = [new Map()];
+  private scopes: Map<string, { variable: Variable; line: number }>[] = [new Map()];
   private loopDepth = 0; // いくつの繰り返しの中にいるか
+  private readonly functions = new Map<string, FunctionInfo>();
+  private currentFunction: FunctionInfo | null = null; // 今調べている関数。いちばん外では null
+  private readonly mainScope = this.scopes[0]; // 関数の中から外の変数を使おうとしたときの案内に使う
 
   checkProgram(program: Program): TypedProgram {
-    return { statements: this.checkStatements(program.statements) };
+    for (const definition of program.functions) {
+      this.registerFunction(definition);
+    }
+    // エラーがソースの順に出るように、関数はいちばん外の文と並べて調べる
+    const statements: TypedStatement[] = [];
+    const functions: TypedFunction[] = [];
+    let next = 0;
+    program.statements.forEach((statement, index) => {
+      while (next < program.functions.length && program.functions[next].order <= index) {
+        functions.push(this.checkFunction(program.functions[next]));
+        next++;
+      }
+      statements.push(this.checkStatement(statement));
+    });
+    for (; next < program.functions.length; next++) {
+      functions.push(this.checkFunction(program.functions[next]));
+    }
+    return { functions, statements };
+  }
+
+  private registerFunction(definition: FunctionDefinition): void {
+    if (BUILTIN_NAMES.has(definition.name)) {
+      throw new KotobunaError(
+        `「${definition.name}」は最初から用意されている言葉なので、関数の名前には使えません`,
+        definition.namePos,
+      );
+    }
+    if (this.functions.has(definition.name)) {
+      throw new KotobunaError(`「${definition.name}」という関数は、もうあります`, definition.namePos);
+    }
+    const params = definition.params.map((param) => {
+      const element = this.declarableType(param.typeName, param.typePos);
+      const type: Type = param.array ? { kind: "array", element } : element;
+      return { name: param.name, type, particle: param.particle };
+    });
+    definition.params.forEach((param, i) => {
+      if (definition.params.findIndex((other) => other.name === param.name) !== i) {
+        throw new KotobunaError(`引数の「${param.name}」が二つあります`, param.namePos);
+      }
+    });
+    const returnType =
+      definition.returnType === null
+        ? null
+        : this.declarableType(definition.returnType.typeName, definition.returnType.pos);
+    this.functions.set(definition.name, { name: definition.name, params, returnType });
+  }
+
+  // 関数の中では、引数と中で作った変数だけを使える
+  private checkFunction(definition: FunctionDefinition): TypedFunction {
+    const info = this.functions.get(definition.name);
+    if (info === undefined) {
+      throw new Error("登録したはず");
+    }
+    const outer = { scopes: this.scopes, loopDepth: this.loopDepth };
+    const params: Variable[] = info.params.map((param) => ({
+      name: param.name,
+      type: param.type,
+      read: false,
+      readonly: "parameter",
+    }));
+    const line = definition.namePos.line;
+    this.scopes = [new Map(params.map((variable) => [variable.name, { variable, line }]))];
+    this.loopDepth = 0;
+    this.currentFunction = info;
+
+    const body = this.checkStatements(definition.body);
+    const mayEndWithoutReturn = info.returnType !== null && !definitelyReturns(body);
+    if (mayEndWithoutReturn) {
+      this.warnings.push({
+        message: `「${info.name}」が、値を返さずに終わることがあります`,
+        pos: definition.namePos,
+      });
+    }
+
+    this.scopes = outer.scopes;
+    this.loopDepth = outer.loopDepth;
+    this.currentFunction = null;
+    return { info, params, body, mayEndWithoutReturn, pos: definition.namePos };
   }
 
   private checkStatements(statements: Statement[]): TypedStatement[] {
@@ -180,6 +293,8 @@ class Checker {
           body: this.checkLoopBody(statement.body),
           line: statement.pos.line,
         };
+      case "return":
+        return this.checkReturn(statement.value, statement.word, statement.pos);
       case "break":
       case "continue":
         if (this.loopDepth === 0) {
@@ -194,7 +309,7 @@ class Checker {
     this.rejectExisting(statement.name, statement.namePos);
 
     // 「整数の「x」は「x」」とは書けないように、変数を登録する前に値を調べる
-    const variable: Variable = { name: statement.name, type, read: false, counter: false };
+    const variable: Variable = { name: statement.name, type, read: false, readonly: null };
     const value = this.checkValueFor(type, statement.value, `「${statement.name}」`);
     const line = statement.typePos.line;
     this.addVariable(variable, line);
@@ -211,7 +326,7 @@ class Checker {
       // 「入力」なら、一つずつ個数分読む
       value = this.checkValueFor(element, statement.value, `「${statement.name}」の要素`);
     }
-    const variable: Variable = { name: statement.name, type: { kind: "array", element }, read: false, counter: false };
+    const variable: Variable = { name: statement.name, type: { kind: "array", element }, read: false, readonly: null };
     const line = statement.size.pos.line;
     this.addVariable(variable, line);
     return { kind: "declareArray", variable, size, value, line, pos: statement.size.pos };
@@ -242,6 +357,9 @@ class Checker {
     const line = target.pos.line;
     if (target.kind === "index") {
       const element = this.checkIndex(target);
+      if (element.variable.readonly === "parameter") {
+        throw new KotobunaError(`「${element.variable.name}」は引数なので、中身も書き換えられません`, target.pos);
+      }
       const value = this.checkValueFor(element.type, statement.value, `「${element.variable.name}」の要素`);
       return {
         kind: "assign",
@@ -252,11 +370,14 @@ class Checker {
     }
 
     const variable = this.lookup(target.name, target.pos);
-    if (variable.counter) {
+    if (variable.readonly === "counter") {
       throw new KotobunaError(
         `「${target.name}」は数えるための変数なので、繰り返しの中では書き換えられません`,
         target.pos,
       );
+    }
+    if (variable.readonly === "parameter") {
+      throw new KotobunaError(`「${target.name}」は引数なので、関数の中では書き換えられません`, target.pos);
     }
     if (typeof variable.type !== "string") {
       throw new KotobunaError("配列をまるごと書き換える方法は、まだ決まっていません", target.pos);
@@ -269,7 +390,81 @@ class Checker {
     if (statement.name === "表示") {
       return this.checkPrint(statement);
     }
-    throw new KotobunaError(`「${statement.name}」という関数はありません`, statement.pos);
+    const call = this.resolveCall(statement.name, statement.args, statement.piped, statement.pos);
+    if (call.function.returnType !== null) {
+      this.warnings.push({ message: `「${statement.name}」の答えを使っていません`, pos: statement.pos });
+    }
+    return { kind: "call", call, line: statement.pos.line };
+  }
+
+  // 助詞を見て、引数に値を当てはめる。「〜して」の答えは、空いている場所に入る
+  private resolveCall(name: string, args: Argument[], piped: Expr | null, pos: Position): TypedCall {
+    const info = this.functions.get(name);
+    if (info === undefined) {
+      throw new KotobunaError(`「${name}」という関数はありません`, pos);
+    }
+    const assigned = new Map<string, Expr>();
+    for (const arg of args) {
+      if (!info.params.some((param) => param.particle === arg.particle)) {
+        throw new KotobunaError(`「${name}」に「${arg.particle}」で渡せるものはありません`, arg.pos);
+      }
+      if (assigned.has(arg.particle)) {
+        throw new KotobunaError(`「${name}」に「${arg.particle}」で渡すものが二つあります`, arg.pos);
+      }
+      assigned.set(arg.particle, arg.value);
+    }
+    const missing = info.params.filter((param) => !assigned.has(param.particle));
+
+    const order: { particle: string; expr: Expr }[] = [];
+    if (piped !== null) {
+      if (missing.length === 0) {
+        throw new KotobunaError(`「${name}」には、前の答えを入れる場所がありません`, pos);
+      }
+      if (missing.length > 1) {
+        throw new KotobunaError(`前の答えを「${name}」のどこに入れるのか、二通りに取れます`, pos);
+      }
+      order.push({ particle: missing[0].particle, expr: piped });
+    } else if (missing.length > 0) {
+      throw new KotobunaError(`「${name}」には、「${missing[0].particle}」で渡すものも必要です`, pos);
+    }
+    order.push(...args.map((arg) => ({ particle: arg.particle, expr: arg.value })));
+
+    return {
+      function: info,
+      args: order.map(({ particle, expr }) => {
+        const paramIndex = info.params.findIndex((param) => param.particle === particle);
+        const param = info.params[paramIndex];
+        return { paramIndex, value: this.checkValueFor(param.type, expr, `「${name}」の引数「${param.name}」`, false) };
+      }),
+    };
+  }
+
+  // 「返す」と「終わる」（value が null）
+  private checkReturn(value: Expr | null, word: string, pos: Position): TypedStatement {
+    const info = this.currentFunction;
+    if (info === null) {
+      throw new KotobunaError(`「${word}」は関数の中でだけ使えます`, pos);
+    }
+    if (value === null) {
+      if (info.returnType !== null) {
+        throw new KotobunaError(`「${info.name}」は値を返す関数なので、「〜を返す」で終わってください`, pos);
+      }
+      return { kind: "return", value: null, line: pos.line };
+    }
+    if (info.returnType === null) {
+      throw new KotobunaError(
+        `「${info.name}」は値を返さない関数なので、「返す」は使えません（途中で終わるときは「終わる」）`,
+        pos,
+      );
+    }
+    const typed = this.checkExpr(value);
+    if (!sameType(typed.type, info.returnType)) {
+      throw new KotobunaError(
+        `「${info.name}」は${typeLabel(info.returnType)}を返す関数なので、${typeLabel(typed.type)}は返せません`,
+        value.pos,
+      );
+    }
+    return { kind: "return", value: typed, line: pos.line };
   }
 
   // 「表示」は「を」の場所を一つ持つ。「〜して」で渡された答えは、そこが空いていれば入る
@@ -321,7 +516,7 @@ class Checker {
     const from = this.checkInteger(statement.from, "始めの数は整数で書いてください");
     const to = this.checkInteger(statement.to, "終わりの数は整数で書いてください");
     const step = statement.step === null ? null : this.checkInteger(statement.step, "「ずつ」の数は整数で書いてください");
-    const variable: Variable = { name: statement.name, type, read: false, counter: true };
+    const variable: Variable = { name: statement.name, type, read: false, readonly: "counter" };
     const line = statement.typePos.line;
     return {
       kind: "for",
@@ -346,8 +541,8 @@ class Checker {
 
   // 変数や配列の要素に入れる値。「入力」は入れる先の型で読むので、ここでだけ使える
   // name はエラーで見せる、入れる先の名前
-  private checkValueFor(type: Type, expr: Expr, name: string): TypedExpr {
-    if (expr.kind === "input" && typeof type === "string") {
+  private checkValueFor(type: Type, expr: Expr, name: string, allowInput = true): TypedExpr {
+    if (allowInput && expr.kind === "input" && typeof type === "string") {
       return { kind: "input", type, pos: expr.pos };
     }
     const value = this.checkExpr(expr);
@@ -375,6 +570,16 @@ class Checker {
       }
       case "index":
         return this.checkIndex(expr);
+      case "call": {
+        if (expr.name === "表示") {
+          throw new KotobunaError("「表示」は値を返さないので、答えとして使えません", expr.pos);
+        }
+        const call = this.resolveCall(expr.name, expr.args, expr.piped, expr.pos);
+        if (call.function.returnType === null) {
+          throw new KotobunaError(`「${expr.name}」は値を返さないので、答えとして使えません`, expr.pos);
+        }
+        return { kind: "call", type: call.function.returnType, call };
+      }
       case "length": {
         if (expr.array.kind !== "name") {
           throw new KotobunaError("配列の中に配列を入れる書き方は、まだ使えません", expr.wordPos);
@@ -484,11 +689,34 @@ class Checker {
 
   private lookup(name: string, pos: Position): Variable {
     const entry = this.find(name);
+    if (entry === undefined && this.currentFunction !== null && this.mainScope.has(name)) {
+      throw new KotobunaError(
+        `「${name}」は関数の外の変数なので、関数の中では使えません（使いたいときは引数で渡してください）`,
+        pos,
+      );
+    }
     if (entry === undefined) {
       throw new KotobunaError(`「${name}」という変数はありません`, pos);
     }
     return entry.variable;
   }
+}
+
+// 必ず「返す」を通るか。最後が「返す」か、「違えば」まであるもしの、どの中身も必ず返すとき
+function definitelyReturns(statements: TypedStatement[]): boolean {
+  return statements.some((statement) => {
+    if (statement.kind === "return") {
+      return true;
+    }
+    if (statement.kind === "if") {
+      return (
+        statement.elseBody !== null &&
+        definitelyReturns(statement.elseBody) &&
+        statement.branches.every((branch) => definitelyReturns(branch.body))
+      );
+    }
+    return false;
+  });
 }
 
 function checkInt(value: bigint, text: string, pos: Position): TypedExpr {

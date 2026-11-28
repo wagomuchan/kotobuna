@@ -1,5 +1,16 @@
 import type { BinaryOperator, CompareOperator, LogicOperator } from "./ast.ts";
-import type { ScalarType, Type, TypedExpr, TypedProgram, TypedStatement, TypedTarget, Variable } from "./checker.ts";
+import type {
+  FunctionInfo,
+  ScalarType,
+  Type,
+  TypedCall,
+  TypedExpr,
+  TypedFunction,
+  TypedProgram,
+  TypedStatement,
+  TypedTarget,
+  Variable,
+} from "./checker.ts";
 import type { Position } from "./error.ts";
 
 const HEADERS = [
@@ -16,6 +27,7 @@ const HEADERS = [
 const RUNTIME_NAMES = [
   "kb_runtime_error",
   "kb_overflow",
+  "kb_no_return",
   "kb_check_count",
   "kb_check_step",
   "kb_check_length",
@@ -60,6 +72,15 @@ const RUNTIME: Record<RuntimeName, RuntimePart> = {
     kb_runtime_error(line, column, too_big
         ? "計算の答えが大きすぎて、整数に入りません"
         : "計算の答えが小さすぎて、整数に入りません");
+}`,
+  },
+  kb_no_return: {
+    deps: ["kb_runtime_error"],
+    code: `static _Noreturn void kb_no_return(const char *name, int line, int column)
+{
+    char message[512];
+    snprintf(message, sizeof message, "「%s」が、値を返さずに終わりました", name);
+    kb_runtime_error(line, column, message);
 }`,
   },
   kb_check_count: {
@@ -470,15 +491,20 @@ type CompoundStatement = Extract<TypedStatement, { kind: "if" | "repeat" | "for"
 class Emitter {
   private readonly fileName: string;
   private readonly used = new Set<RuntimeName>();
-  private tempCount = 0; // 繰り返しのための変数（kb_n1 など）の番号
-  // 字下げのまとまりごとに、そこで作った配列。まとまりの終わりや「抜ける」で解放する
-  private readonly frames: { arrays: string[]; loop: boolean }[] = [];
+  private tempCount = 0; // 繰り返しなどのための変数（kb_n1 など）の番号
+  // 字下げのまとまりごとに、そこで作った配列。まとまりの終わりや「抜ける」「返す」で解放する
+  private readonly frames: { arrays: string[]; loop: boolean; func: boolean }[] = [];
+  // 今の文で使う、左から順に計算するための変数（int32_t kb_t1; など）
+  private temps: string[] = [];
 
   constructor(fileName: string) {
     this.fileName = fileName;
   }
 
   emitProgram(program: TypedProgram): string {
+    // 使う小さな関数（RUNTIME）がわかるように、先に中身を作る
+    const prototypes = program.functions.map((fn) => `${this.functionSignature(fn)};\n`);
+    const functions = program.functions.map((fn) => this.emitFunction(fn).join("\n") + "\n\n");
     const body = this.emitBlock(program.statements, 1);
 
     const parts: string[] = [HEADERS.join("\n") + "\n\n"];
@@ -490,8 +516,37 @@ class Emitter {
         parts.push(RUNTIME[name].code + "\n\n");
       }
     }
+    // 関数は定義の前でも呼べるので、先に宣言を出す
+    if (prototypes.length > 0) {
+      parts.push(...prototypes, "\n");
+    }
+    parts.push(...functions);
     parts.push("int main(void)\n{\n", ...body.map((line) => line + "\n"), `${INDENT}return 0;\n}\n`);
     return parts.join("");
+  }
+
+  private functionSignature(fn: TypedFunction): string {
+    const returnType = fn.info.returnType === null ? "void" : C_TYPES[fn.info.returnType];
+    const params = fn.params.map((param) => {
+      if (typeof param.type !== "string") {
+        const runtime = ARRAY_RUNTIME[param.type.element];
+        if (runtime !== null) {
+          this.use(runtime);
+        }
+      }
+      return `${cType(param.type)} ${cName(param)}`;
+    });
+    return `static ${returnType} ${functionName(fn.info)}(${params.length === 0 ? "void" : params.join(", ")})`;
+  }
+
+  private emitFunction(fn: TypedFunction): string[] {
+    const unused = fn.params.filter((param) => !param.read).map((param) => `${INDENT}(void)${cName(param)};`);
+    const body = this.emitBlock(fn.body, 1, false, true);
+    // 「返す」を通らずに終わったら、実行中のエラーで止める
+    const end = fn.mayEndWithoutReturn
+      ? [`${INDENT}${this.use("kb_no_return")}(${toCString(fn.info.name)}, ${positionArgs(fn.pos)});`]
+      : [];
+    return [this.functionSignature(fn), "{", ...unused, ...body, ...end, "}"];
   }
 
   private use(name: RuntimeName): string {
@@ -502,9 +557,9 @@ class Emitter {
     return name;
   }
 
-  // 文を C の行にする。depth は字下げの深さ。loop は繰り返しの中身か
-  private emitBlock(statements: TypedStatement[], depth: number, loop = false): string[] {
-    const frame = { arrays: [], loop };
+  // 文を C の行にする。depth は字下げの深さ。loop は繰り返しの中身か、func は関数の中身か
+  private emitBlock(statements: TypedStatement[], depth: number, loop = false, func = false): string[] {
+    const frame = { arrays: [], loop, func };
     this.frames.push(frame);
     const lines = statements.flatMap((statement) => this.emitStatement(statement, depth));
     this.frames.pop();
@@ -512,16 +567,26 @@ class Emitter {
     return lines;
   }
 
-  // 「抜ける」「次へ」で繰り返しの中身を出るときに、それまでに作った配列を解放する
-  private freeUntilLoop(): string[] {
+  // 「抜ける」「次へ」で繰り返しの中身を出るときや、「返す」で関数を出るときに、それまでに作った配列を解放する
+  private freeUntil(boundary: "loop" | "func"): string[] {
     const names: string[] = [];
     for (let i = this.frames.length - 1; i >= 0; i--) {
       names.push(...this.frames[i].arrays.toReversed());
-      if (this.frames[i].loop) {
+      if (this.frames[i][boundary]) {
         break;
       }
     }
     return names.map((name) => `free(${name}.items); `);
+  }
+
+  // 文の前に、その文で使った一時的な変数の宣言を足す
+  private withTemps(depth: number, emit: () => string[]): string[] {
+    const saved = this.temps;
+    this.temps = [];
+    const lines = emit();
+    const declarations = this.temps;
+    this.temps = saved;
+    return declarations.length === 0 ? lines : [`${INDENT.repeat(depth)}${declarations.join(" ")}`, ...lines];
   }
 
   // gcc のエラーが .kb ファイルの行を指すようにする
@@ -530,6 +595,10 @@ class Emitter {
   }
 
   private emitStatement(statement: TypedStatement, depth: number): string[] {
+    return this.withTemps(depth, () => this.emitStatementLines(statement, depth));
+  }
+
+  private emitStatementLines(statement: TypedStatement, depth: number): string[] {
     switch (statement.kind) {
       case "if":
         return this.emitIf(statement, depth);
@@ -552,9 +621,24 @@ class Emitter {
   private emitSimple(statement: Exclude<TypedStatement, CompoundStatement>): string {
     switch (statement.kind) {
       case "break":
-        return `${this.freeUntilLoop().join("")}break;`;
+        return `${this.freeUntil("loop").join("")}break;`;
       case "continue":
-        return `${this.freeUntilLoop().join("")}continue;`;
+        return `${this.freeUntil("loop").join("")}continue;`;
+      case "call":
+        return `${this.emitCall(statement.call)};`;
+      case "return": {
+        const frees = this.freeUntil("func").join("");
+        if (statement.value === null) {
+          return `${frees}return;`;
+        }
+        const value = this.emitExpr(statement.value);
+        if (frees === "") {
+          return `return ${value};`;
+        }
+        // 解放する配列から値を読んでいるかもしれないので、先に値を取っておく
+        const id = ++this.tempCount;
+        return `{ ${cType(statement.value.type)} kb_r${id} = ${value}; ${frees}return kb_r${id}; }`;
+      }
       case "declareArray": {
         const variable = statement.variable;
         const name = cName(variable);
@@ -674,6 +758,31 @@ class Emitter {
     return lines;
   }
 
+  private emitCall(call: TypedCall): string {
+    const { values, prefix } = this.emitOperands(call.args.map((arg) => arg.value));
+    return sequenced(prefix, `${functionName(call.function)}(${callArgs(call, values)})`);
+  }
+
+  // C は関数の引数や計算の左右を、どちらから計算するか決めていない。
+  // 関数を呼ぶ式があるときは、左から順に一時的な変数へ入れて、Kotobuna では左から順に計算されるようにする
+  private emitOperands(operands: TypedExpr[]): { values: string[]; prefix: string } {
+    const needsOrder = operands.some(containsCall) && operands.filter((operand) => !isPure(operand)).length >= 2;
+    if (!needsOrder) {
+      return { values: operands.map((operand) => this.emitExpr(operand)), prefix: "" };
+    }
+    const assigns: string[] = [];
+    const values = operands.map((operand) => {
+      if (isPure(operand)) {
+        return this.emitExpr(operand);
+      }
+      const name = `kb_t${++this.tempCount}`;
+      this.temps.push(`${cType(operand.type)} ${name};`);
+      assigns.push(`${name} = ${this.emitExpr(operand)}, `);
+      return name;
+    });
+    return { values, prefix: assigns.join("") };
+  }
+
   // 比べる式はかっこつきで出すので、そのまま if (...) に使える
   private emitCondition(expr: TypedExpr): string {
     const text = this.emitExpr(expr);
@@ -701,23 +810,65 @@ class Emitter {
         }
         return `${this.use(func)}(${positionArgs(expr.pos)})`;
       }
+      case "call":
+        return this.emitCall(expr.call);
       case "binary": {
         const func = this.use(BINARY_FUNCTIONS[expr.op]);
-        return `${func}(${this.emitExpr(expr.left)}, ${this.emitExpr(expr.right)}, ${positionArgs(expr.pos)})`;
+        const { values, prefix } = this.emitOperands([expr.left, expr.right]);
+        return sequenced(prefix, `${func}(${values[0]}, ${values[1]}, ${positionArgs(expr.pos)})`);
       }
       case "compare": {
         const op = COMPARE_OPERATORS[expr.op];
-        const left = this.emitExpr(expr.left);
-        const right = this.emitExpr(expr.right);
+        const { values, prefix } = this.emitOperands([expr.left, expr.right]);
         if (expr.left.type === "string") {
-          return `(strcmp(${left}, ${right}) ${op} 0)`;
+          return sequenced(prefix, `(strcmp(${values[0]}, ${values[1]}) ${op} 0)`);
         }
-        return `(${left} ${op} ${right})`;
+        return sequenced(prefix, `(${values[0]} ${op} ${values[1]})`);
       }
       case "logic":
         return `(${this.emitExpr(expr.left)} ${LOGIC_OPERATORS[expr.op]} ${this.emitExpr(expr.right)})`;
     }
   }
+}
+
+// 引数は、定義に書いた順に並べ直して渡す
+function callArgs(call: TypedCall, values: string[]): string {
+  const ordered: string[] = [];
+  call.args.forEach((arg, i) => {
+    ordered[arg.paramIndex] = values[i];
+  });
+  return ordered.join(", ");
+}
+
+// 関数を呼ぶ式があるかどうか
+function containsCall(expr: TypedExpr): boolean {
+  switch (expr.kind) {
+    case "call":
+      return true;
+    case "binary":
+    case "compare":
+    case "logic":
+      return containsCall(expr.left) || containsCall(expr.right);
+    case "negate":
+      return containsCall(expr.operand);
+    case "index":
+      return containsCall(expr.index);
+    default:
+      return false;
+  }
+}
+
+// 計算しても何も起きない（エラーにも表示にもならない）式
+function isPure(expr: TypedExpr): boolean {
+  return expr.kind === "int" || expr.kind === "string" || expr.kind === "variable" || expr.kind === "length";
+}
+
+function sequenced(prefix: string, text: string): string {
+  return prefix === "" ? text : `(${prefix}${text})`;
+}
+
+function functionName(info: FunctionInfo): string {
+  return `f_${mangle(info.name)}`;
 }
 
 export function emit(program: TypedProgram, fileName: string): string {
@@ -732,10 +883,15 @@ function positionArgs(pos: Position): string {
 // C の名前に使える文字。日本語の名前は、なるべくそのまま C に残す
 const C_NAME_CHAR = /[A-Za-z0-9\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]/u;
 
-// 「りんごの数」→ v_りんごの数。使えない文字は _16進数_ に、_ は __ にして、名前どうしがぶつからないようにする
+// 「りんごの数」→ v_りんごの数。関数は f_ をつける
 function cName(variable: Variable): string {
-  let result = "v_";
-  for (const char of variable.name) {
+  return `v_${mangle(variable.name)}`;
+}
+
+// 使えない文字は _16進数_ に、_ は __ にして、名前どうしがぶつからないようにする
+function mangle(name: string): string {
+  let result = "";
+  for (const char of name) {
     if (char === "_") {
       result += "__";
     } else if (C_NAME_CHAR.test(char)) {
