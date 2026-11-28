@@ -462,6 +462,7 @@ Kotobuna では、次のお約束を守って使ってもらいます。
 
 - 固定ファイルと記録の形式
 - 文字列をつなげる・一部を取り出すなどの書き方
+- 空白も含めて一行まるごと読む入力。第一版では作らず、問題を解いていて必要になったら決める
 
 ## 開発体制
 
@@ -606,6 +607,7 @@ Solving competitive-programming-style problems that use only standard input and 
 
 - The formats of the fixed file and the record
 - Joining and slicing strings
+- Reading a whole line of input, spaces included. Not in the first version; to be decided if a problem needs it
 
 ## How Kotobuna itself is built
 
