@@ -47,6 +47,15 @@ export interface InputExpr {
   pos: Position;
 }
 
+// 「「A」の「i」番目」
+export interface IndexExpr {
+  kind: "index";
+  array: Expr;
+  index: Expr;
+  pos: Position; // 配列の場所
+  counterPos: Position; // 「番目」の場所
+}
+
 export type CompareOperator = "=" | "≠" | "<" | ">" | "≤" | "≥";
 
 // 「「a」＞０」「「a」が０より大きい」のような比べる式
@@ -78,6 +87,7 @@ export type Expr =
   | BinaryExpr
   | NegateExpr
   | InputExpr
+  | IndexExpr
   | CompareExpr
   | LogicExpr;
 
@@ -107,11 +117,21 @@ export interface DeclareStatement {
   value: Expr;
 }
 
-// 「「個数」を５にする」
-export interface AssignStatement {
-  kind: "assign";
+// 「２０００００個の整数の「A」」「「N」個の整数の「A」は５」
+export interface ArrayDeclareStatement {
+  kind: "declareArray";
+  size: Expr;
+  typeName: string;
+  typePos: Position;
   name: string;
   namePos: Position;
+  value: Expr | null; // 書かなければ 0
+}
+
+// 「「個数」を５にする」「「A」の１番目を５にする」
+export interface AssignStatement {
+  kind: "assign";
+  target: NameRef | IndexExpr;
   value: Expr;
 }
 
@@ -175,6 +195,7 @@ export interface ContinueStatement {
 export type Statement =
   | CallStatement
   | DeclareStatement
+  | ArrayDeclareStatement
   | AssignStatement
   | IfStatement
   | RepeatStatement

@@ -1,5 +1,5 @@
 import type { BinaryOperator, CompareOperator, LogicOperator } from "./ast.ts";
-import type { Type, TypedExpr, TypedProgram, TypedStatement, Variable } from "./checker.ts";
+import type { ScalarType, Type, TypedExpr, TypedProgram, TypedStatement, TypedTarget, Variable } from "./checker.ts";
 import type { Position } from "./error.ts";
 
 const HEADERS = [
@@ -18,6 +18,10 @@ const RUNTIME_NAMES = [
   "kb_overflow",
   "kb_check_count",
   "kb_check_step",
+  "kb_check_length",
+  "kb_index_error",
+  "kb_array_int32",
+  "kb_at_int32",
   "kb_read_word",
   "kb_input_error",
   "kb_input_int32",
@@ -79,6 +83,68 @@ const RUNTIME: Record<RuntimeName, RuntimePart> = {
         kb_runtime_error(line, column, message);
     }
     return step;
+}`,
+  },
+  kb_check_length: {
+    deps: ["kb_runtime_error"],
+    code: `static void kb_check_length(int32_t length, int line, int column)
+{
+    if (length < 0) {
+        char message[256];
+        snprintf(message, sizeof message, "配列の個数が %" PRId32 " になっています。個数は 0 以上にしてください", length);
+        kb_runtime_error(line, column, message);
+    }
+}`,
+  },
+  kb_index_error: {
+    deps: ["kb_runtime_error"],
+    code: `/* 番号は 1 から数える */
+static _Noreturn void kb_index_error(int32_t index, int32_t length, const char *name, int line, int column)
+{
+    char message[512];
+    if (index < 1) {
+        snprintf(message, sizeof message, "「%s」の %" PRId32 " 番目はありません。番号は 1 から数えます", name, index);
+    } else {
+        snprintf(message, sizeof message, "「%s」の %" PRId32 " 番目はありません。「%s」は %" PRId32 " 個です",
+            name, index, name, length);
+    }
+    kb_runtime_error(line, column, message);
+}`,
+  },
+  kb_array_int32: {
+    deps: ["kb_runtime_error", "kb_check_length"],
+    code: `typedef struct {
+    int32_t *items;
+    int32_t length;
+} kb_array_int32;
+
+static kb_array_int32 kb_new_array_int32(int32_t length, int32_t value, int line, int column)
+{
+    kb_check_length(length, line, column);
+    kb_array_int32 array = { NULL, length };
+    if (length > 0) {
+        array.items = calloc((size_t)length, sizeof(int32_t));
+        if (array.items == NULL) {
+            kb_runtime_error(line, column, "配列を作るためのメモリが足りません");
+        }
+        if (value != 0) {
+            for (int32_t i = 0; i < length; i++) {
+                array.items[i] = value;
+            }
+        }
+    }
+    return array;
+}`,
+  },
+  kb_at_int32: {
+    deps: ["kb_array_int32", "kb_index_error"],
+    code: `/* 「〇番目」の場所。範囲の外なら止める */
+static int32_t *kb_at_int32(kb_array_int32 array, int32_t index, const char *name, int line, int column)
+{
+    if (index < 1 || index > array.length) {
+        kb_index_error(index, array.length, name, line, column);
+    }
+    return &array.items[index - 1];
 }`,
   },
   kb_read_word: {
@@ -304,21 +370,53 @@ static bool kb_read_word(kb_word *word)
   },
 };
 
-const C_TYPES: Record<Type, string> = {
+const C_TYPES: Record<ScalarType, string> = {
   string: "const char *",
   int32: "int32_t",
   bool: "bool",
 };
 
+// 配列は、要素の型ごとに kb_array_int32 のような構造体にする
+const ARRAY_RUNTIME: Record<ScalarType, RuntimeName | null> = {
+  string: null,
+  int32: "kb_array_int32",
+  bool: null,
+};
+
+// 配列の「〇番目」を取り出す関数
+const AT_RUNTIME: Record<ScalarType, RuntimeName | null> = {
+  string: null,
+  int32: "kb_at_int32",
+  bool: null,
+};
+
+function cType(type: Type): string {
+  return typeof type === "string" ? C_TYPES[type] : `kb_array_${type.element}`;
+}
+
+function scalarOf(type: Type): ScalarType {
+  if (typeof type !== "string") {
+    throw new Error("配列はここに来ないはず");
+  }
+  return type;
+}
+
+function elementOf(variable: Variable): ScalarType {
+  if (typeof variable.type === "string") {
+    throw new Error("配列ではないはず");
+  }
+  return variable.type.element;
+}
+
 // 「表示」で使う関数。型ごとに違う（null の型は、型チェックで表示できないことにしてある）
-const PRINTERS: Record<Type, RuntimeName | null> = {
+const PRINTERS: Record<ScalarType, RuntimeName | null> = {
   string: "kb_print_string",
   int32: "kb_print_int32",
   bool: null,
 };
 
 // 「入力」で使う関数。型ごとに違う
-const INPUT_FUNCTIONS: Record<Type, RuntimeName | null> = {
+const INPUT_FUNCTIONS: Record<ScalarType, RuntimeName | null> = {
   string: null,
   int32: "kb_input_int32",
   bool: null,
@@ -355,6 +453,8 @@ class Emitter {
   private readonly fileName: string;
   private readonly used = new Set<RuntimeName>();
   private tempCount = 0; // 繰り返しのための変数（kb_n1 など）の番号
+  // 字下げのまとまりごとに、そこで作った配列。まとまりの終わりや「抜ける」で解放する
+  private readonly frames: { arrays: string[]; loop: boolean }[] = [];
 
   constructor(fileName: string) {
     this.fileName = fileName;
@@ -384,9 +484,26 @@ class Emitter {
     return name;
   }
 
-  // 文を C の行にする。depth は字下げの深さ
-  private emitBlock(statements: TypedStatement[], depth: number): string[] {
-    return statements.flatMap((statement) => this.emitStatement(statement, depth));
+  // 文を C の行にする。depth は字下げの深さ。loop は繰り返しの中身か
+  private emitBlock(statements: TypedStatement[], depth: number, loop = false): string[] {
+    const frame = { arrays: [], loop };
+    this.frames.push(frame);
+    const lines = statements.flatMap((statement) => this.emitStatement(statement, depth));
+    this.frames.pop();
+    lines.push(...frame.arrays.toReversed().map((name) => `${INDENT.repeat(depth)}free(${name}.items);`));
+    return lines;
+  }
+
+  // 「抜ける」「次へ」で繰り返しの中身を出るときに、それまでに作った配列を解放する
+  private freeUntilLoop(): string[] {
+    const names: string[] = [];
+    for (let i = this.frames.length - 1; i >= 0; i--) {
+      names.push(...this.frames[i].arrays.toReversed());
+      if (this.frames[i].loop) {
+        break;
+      }
+    }
+    return names.map((name) => `free(${name}.items); `);
   }
 
   // gcc のエラーが .kb ファイルの行を指すようにする
@@ -406,7 +523,7 @@ class Emitter {
         return [
           this.lineDirective(statement.line),
           `${INDENT.repeat(depth)}while ${this.emitCondition(statement.condition)} {`,
-          ...this.emitBlock(statement.body, depth + 1),
+          ...this.emitBlock(statement.body, depth + 1, true),
           `${INDENT.repeat(depth)}}`,
         ];
       default:
@@ -417,24 +534,60 @@ class Emitter {
   private emitSimple(statement: Exclude<TypedStatement, CompoundStatement>): string {
     switch (statement.kind) {
       case "break":
-        return "break;";
+        return `${this.freeUntilLoop().join("")}break;`;
       case "continue":
-        return "continue;";
+        return `${this.freeUntilLoop().join("")}continue;`;
+      case "declareArray": {
+        const variable = statement.variable;
+        const name = cName(variable);
+        const element = elementOf(variable);
+        const runtime = ARRAY_RUNTIME[element];
+        if (runtime === null) {
+          throw new Error(`${element} の配列はまだ作れないはず`);
+        }
+        this.use(runtime);
+        this.frames[this.frames.length - 1].arrays.push(name);
+        const value = statement.value === null ? "0" : this.emitExpr(statement.value);
+        const create = `kb_new_array_${element}(${this.emitExpr(statement.size)}, ${value}, ${positionArgs(statement.pos)})`;
+        const declaration = `${cType(variable.type)} ${name} = ${create};`;
+        return variable.read ? declaration : `${declaration} (void)${name};`;
+      }
       case "declare": {
         const name = cName(statement.variable);
-        const declaration = `${C_TYPES[statement.variable.type]} ${name} = ${this.emitExpr(statement.value)};`;
+        const declaration = `${cType(statement.variable.type)} ${name} = ${this.emitExpr(statement.value)};`;
         return statement.variable.read ? declaration : `${declaration} (void)${name};`;
       }
       case "assign":
-        return `${cName(statement.variable)} = ${this.emitExpr(statement.value)};`;
+        return this.emitAssign(statement.target, statement.value);
       case "print": {
-        const printer = PRINTERS[statement.value.type];
+        const printer = PRINTERS[scalarOf(statement.value.type)];
         if (printer === null) {
           throw new Error(`${statement.value.type} は表示できないはず`);
         }
         return `${this.use(printer)}(${this.emitExpr(statement.value)});`;
       }
     }
+  }
+
+  // 配列の要素に入れるときは、先に場所を確かめてから値を作る
+  private emitAssign(target: TypedTarget, value: TypedExpr): string {
+    if (target.kind === "variable") {
+      return `${cName(target.variable)} = ${this.emitExpr(value)};`;
+    }
+    const id = ++this.tempCount;
+    const element = C_TYPES[elementOf(target.variable)];
+    const at = this.emitAt(target.variable, target.index, target.pos);
+    return `{ ${element} *kb_p${id} = ${at}; *kb_p${id} = ${this.emitExpr(value)}; }`;
+  }
+
+  private emitAt(variable: Variable, index: TypedExpr, pos: Position): string {
+    const element = elementOf(variable);
+    const runtime = AT_RUNTIME[element];
+    if (runtime === null) {
+      throw new Error(`${element} の配列はまだ作れないはず`);
+    }
+    const args = [cName(variable), this.emitExpr(index), toCString(variable.name), positionArgs(pos)];
+    return `${this.use(runtime)}(${args.join(", ")})`;
   }
 
   // 回数は始めに一度だけ見る
@@ -445,7 +598,7 @@ class Emitter {
     return [
       this.lineDirective(statement.line),
       `${pad}for (int32_t kb_k${id} = 0, kb_count${id} = ${count}; kb_k${id} < kb_count${id}; kb_k${id}++) {`,
-      ...this.emitBlock(statement.body, depth + 1),
+      ...this.emitBlock(statement.body, depth + 1, true),
       `${pad}}`,
     ];
   }
@@ -467,12 +620,12 @@ class Emitter {
 
     const variable = statement.variable;
     const name = cName(variable);
-    const declare = `const ${C_TYPES[variable.type]} ${name} = (${C_TYPES[variable.type]})${n};`;
+    const declare = `const ${cType(variable.type)} ${name} = (${cType(variable.type)})${n};`;
     return [
       this.lineDirective(statement.line),
       `${pad}for (${inits.join(", ")}; ${n} ${compare} ${end}; ${advance}) {`,
       `${pad}${INDENT}${variable.read ? declare : `${declare} (void)${name};`}`,
-      ...this.emitBlock(statement.body, depth + 1),
+      ...this.emitBlock(statement.body, depth + 1, true),
       `${pad}}`,
     ];
   }
@@ -509,6 +662,8 @@ class Emitter {
         return expr.value === -2147483648n ? "INT32_MIN" : expr.value.toString();
       case "variable":
         return cName(expr.variable);
+      case "index":
+        return `(*${this.emitAt(expr.variable, expr.index, expr.pos)})`;
       case "negate":
         return `${this.use("kb_neg_int32")}(${this.emitExpr(expr.operand)}, ${positionArgs(expr.pos)})`;
       case "input": {

@@ -1,5 +1,6 @@
 import type {
   Argument,
+  ArrayDeclareStatement,
   AssignStatement,
   BinaryExpr,
   BinaryOperator,
@@ -10,7 +11,9 @@ import type {
   ForStatement,
   IfBranch,
   IfStatement,
+  IndexExpr,
   LogicOperator,
+  NameRef,
   Program,
   RepeatStatement,
   Statement,
@@ -162,6 +165,9 @@ class LineParser {
     if (first.kind === "word" && TYPE_NAMES.has(first.text) && isGrammar(this.tokens.at(1), "の")) {
       return this.parseDeclaration();
     }
+    if (this.isArrayDeclaration()) {
+      return this.parseArrayDeclaration();
+    }
     if (isGrammar(first, "抜ける") || (first.kind === "grammar" && CONTINUE_WORDS.has(first.text))) {
       this.index++;
       this.expectEnd(`「${first.surface}」のあとには何も書けません`);
@@ -289,6 +295,62 @@ class LineParser {
     this.index++;
     this.expectEnd("「なら」のあとには何も書けません。中身は次の行に、字下げして書いてください");
     return condition;
+  }
+
+  // 「〇個の型の「名前」」の形か。「個」の前は式だけで、後ろに「の 型 の 「名前」」が続く
+  private isArrayDeclaration(): boolean {
+    let depth = 0;
+    for (let i = 0; i < this.tokens.length; i++) {
+      const token = this.tokens[i];
+      if (depth === 0 && isGrammar(token, "個")) {
+        const [no1, type, no2, name] = this.tokens.slice(i + 1, i + 5);
+        return (
+          i > 0 &&
+          isGrammar(no1, "の") &&
+          type?.kind === "word" &&
+          TYPE_NAMES.has(type.text) &&
+          isGrammar(no2, "の") &&
+          name?.kind === "name"
+        );
+      }
+      if (isSymbol(token, "(")) {
+        depth++;
+      } else if (isSymbol(token, ")")) {
+        depth--;
+      } else if (depth === 0 && !isExpressionToken(token)) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  // 〇個の型の「名前」（は値）
+  private parseArrayDeclaration(): ArrayDeclareStatement {
+    const size = this.parseExpr();
+    this.next(); // 「個」
+    this.next(); // 「の」
+    const typeToken = this.next();
+    this.next(); // 「の」
+    const nameToken = this.next();
+
+    let value: Expr | null = null;
+    if (isGrammar(this.peek(), "は")) {
+      this.index++;
+      if (!this.atValueStart()) {
+        throw new KotobunaError("「は」のあとに値が必要です", (this.peek() ?? this.tokens[this.index - 1]).pos);
+      }
+      value = this.parseValuePhrase();
+    }
+    this.expectEnd("配列を作るときは「５個の整数の「A」」か「５個の整数の「A」は０」のように書いてください");
+    return {
+      kind: "declareArray",
+      size,
+      typeName: typeToken.text,
+      typePos: typeToken.pos,
+      name: nameToken.text,
+      namePos: nameToken.pos,
+      value,
+    };
   }
 
   // 型の「名前」は値
@@ -432,10 +494,7 @@ class LineParser {
     if (target === null) {
       throw new KotobunaError("何を書き換えるのかがありません（例：「個数」を５にする）", suru.pos);
     }
-    if (target.kind !== "name") {
-      throw new KotobunaError("書き換えられるのは「」で囲んだ変数だけです", target.pos);
-    }
-    return { kind: "assign", name: target.name, namePos: target.pos, value };
+    return { kind: "assign", target: asTarget(target), value };
   }
 
   // 「「合計」に５を足す」のように、行が計算の言葉で終わったときは、変数を書き換える
@@ -449,11 +508,7 @@ class LineParser {
         token.pos,
       );
     }
-    const target = value.left;
-    if (target.kind !== "name") {
-      throw new KotobunaError("書き換えられるのは「」で囲んだ変数だけです", target.pos);
-    }
-    return { kind: "assign", name: target.name, namePos: target.pos, value };
+    return { kind: "assign", target: asTarget(value.left), value };
   }
 
   // 計算の言葉に、前に書いた「値＋助詞」と、「〜して」で渡された答えを当てはめる
@@ -803,7 +858,7 @@ class LineParser {
       case "number":
         return { kind: "number", text: token.text, value: BigInt(token.text), pos: token.pos };
       case "name":
-        return { kind: "name", name: token.text, pos: token.pos };
+        return this.parseIndexes({ kind: "name", name: token.text, pos: token.pos });
     }
 
     // かっこ。中には条件も書ける
@@ -814,6 +869,42 @@ class LineParser {
     }
     this.openParens.pop();
     return inner.kind === "binary" || inner.kind === "negate" ? { ...inner, grouped: true } : inner;
+  }
+
+  // 「「A」の「i」番目」。「の」のあとに式と「番目」が続くときだけ、配列の要素として読む
+  private parseIndexes(array: NameRef): Expr {
+    let result: Expr = array;
+    while (this.atIndexAccess()) {
+      this.index++; // 「の」
+      const index = this.parseExpr();
+      const counter = this.next(); // 「番目」
+      result = { kind: "index", array: result, index, pos: array.pos, counterPos: counter.pos } satisfies IndexExpr;
+    }
+    return result;
+  }
+
+  private atIndexAccess(): boolean {
+    if (!isGrammar(this.peek(), "の")) {
+      return false;
+    }
+    let depth = 0;
+    for (let i = this.index + 1; i < this.tokens.length; i++) {
+      const token = this.tokens[i];
+      if (depth === 0 && isGrammar(token, "番目")) {
+        return i > this.index + 1;
+      }
+      if (isSymbol(token, "(")) {
+        depth++;
+      } else if (isSymbol(token, ")")) {
+        if (depth === 0) {
+          return false;
+        }
+        depth--;
+      } else if (depth === 0 && !isExpressionToken(token)) {
+        return false;
+      }
+    }
+    return false;
   }
 
   // かっこの中で、「）」が来る前に続きが読めなくなったときは、かっこを閉じ忘れたと考える
@@ -868,6 +959,19 @@ class LineParser {
 
 function isGrammar(token: Token | undefined, text: string): boolean {
   return token !== undefined && token.kind === "grammar" && token.text === text;
+}
+
+// 記号の式に出てくるトークン
+function isExpressionToken(token: Token): boolean {
+  return token.kind === "number" || token.kind === "name" || token.kind === "string" || token.kind === "symbol";
+}
+
+// 書き換えられるのは、変数か配列の要素だけ
+function asTarget(expr: Expr): NameRef | IndexExpr {
+  if (expr.kind !== "name" && expr.kind !== "index") {
+    throw new KotobunaError("書き換えられるのは「」で囲んだ変数か、配列の「〇番目」だけです", expr.pos);
+  }
+  return expr;
 }
 
 function isWord(token: Token | undefined, text: string): boolean {

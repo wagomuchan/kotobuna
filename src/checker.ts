@@ -1,4 +1,5 @@
 import type {
+  ArrayDeclareStatement,
   AssignStatement,
   BinaryOperator,
   CallStatement,
@@ -7,6 +8,7 @@ import type {
   Expr,
   ForStatement,
   IfStatement,
+  IndexExpr,
   LogicOperator,
   Program,
   Statement,
@@ -15,7 +17,16 @@ import { KotobunaError, type Position } from "./error.ts";
 
 // 型チェックを済ませたあとの形。C の出力はこれだけを見る
 
-export type Type = "string" | "int32" | "bool";
+// 一つの値の型
+export type ScalarType = "string" | "int32" | "bool";
+
+// 配列の型
+export interface ArrayType {
+  kind: "array";
+  element: ScalarType;
+}
+
+export type Type = ScalarType | ArrayType;
 
 export interface Variable {
   name: string;
@@ -28,11 +39,17 @@ export type TypedExpr =
   | { kind: "string"; type: "string"; value: string }
   | { kind: "int"; type: "int32"; value: bigint }
   | { kind: "variable"; type: Type; variable: Variable }
+  | { kind: "index"; type: ScalarType; variable: Variable; index: TypedExpr; pos: Position }
   | { kind: "binary"; type: "int32"; op: BinaryOperator; left: TypedExpr; right: TypedExpr; pos: Position }
   | { kind: "negate"; type: "int32"; operand: TypedExpr; pos: Position }
-  | { kind: "input"; type: Type; pos: Position }
+  | { kind: "input"; type: ScalarType; pos: Position }
   | { kind: "compare"; type: "bool"; op: CompareOperator; left: TypedExpr; right: TypedExpr }
   | { kind: "logic"; type: "bool"; op: LogicOperator; left: TypedExpr; right: TypedExpr };
+
+// 書き換える先。変数か、配列の要素
+export type TypedTarget =
+  | { kind: "variable"; variable: Variable }
+  | { kind: "index"; variable: Variable; index: TypedExpr; pos: Position };
 
 export interface TypedBranch {
   condition: TypedExpr;
@@ -42,7 +59,8 @@ export interface TypedBranch {
 
 export type TypedStatement =
   | { kind: "declare"; variable: Variable; value: TypedExpr; line: number }
-  | { kind: "assign"; variable: Variable; value: TypedExpr; line: number }
+  | { kind: "declareArray"; variable: Variable; size: TypedExpr; value: TypedExpr | null; line: number; pos: Position }
+  | { kind: "assign"; target: TypedTarget; value: TypedExpr; line: number }
   | { kind: "print"; value: TypedExpr; line: number }
   | { kind: "if"; branches: TypedBranch[]; elseBody: TypedStatement[] | null }
   | { kind: "repeat"; count: TypedExpr; body: TypedStatement[]; line: number; pos: Position }
@@ -65,14 +83,25 @@ export interface TypedProgram {
   statements: TypedStatement[];
 }
 
-const TYPE_LABELS: Record<Type, string> = {
+const SCALAR_LABELS: Record<ScalarType, string> = {
   string: "文字列",
   int32: "整数",
   bool: "真偽",
 };
 
+export function typeLabel(type: Type): string {
+  return typeof type === "string" ? SCALAR_LABELS[type] : `${SCALAR_LABELS[type.element]}の配列`;
+}
+
+function sameType(a: Type, b: Type): boolean {
+  if (typeof a === "string" || typeof b === "string") {
+    return a === b;
+  }
+  return a.element === b.element;
+}
+
 // 変数を作るときに書ける型
-const DECLARABLE_TYPES = new Map<string, Type>([["整数", "int32"]]);
+const DECLARABLE_TYPES = new Map<string, ScalarType>([["整数", "int32"]]);
 
 const INT32_MIN = -2147483648n;
 const INT32_MAX = 2147483647n;
@@ -123,6 +152,8 @@ class Checker {
     switch (statement.kind) {
       case "declare":
         return this.checkDeclare(statement);
+      case "declareArray":
+        return this.checkDeclareArray(statement);
       case "assign":
         return this.checkAssign(statement);
       case "call":
@@ -155,77 +186,82 @@ class Checker {
     }
   }
 
-  private checkFor(statement: ForStatement): TypedStatement {
-    const type = DECLARABLE_TYPES.get(statement.typeName);
-    if (type === undefined) {
-      throw new KotobunaError(`「${statement.typeName}」はまだ使えません`, statement.typePos);
-    }
-    const existing = this.find(statement.name);
-    if (existing !== undefined) {
-      throw new KotobunaError(
-        `「${statement.name}」はもうあります（${existing.line} 行目で作りました）`,
-        statement.namePos,
-      );
-    }
-    // 始め・終わり・〇ずつ は、数えるための変数を作る前に調べる
-    const from = this.checkInteger(statement.from, "始めの数は整数で書いてください");
-    const to = this.checkInteger(statement.to, "終わりの数は整数で書いてください");
-    const step = statement.step === null ? null : this.checkInteger(statement.step, "「ずつ」の数は整数で書いてください");
-    const variable: Variable = { name: statement.name, type, read: false, counter: true };
-    const line = statement.typePos.line;
-    return {
-      kind: "for",
-      variable,
-      from,
-      to,
-      step,
-      stepPos: statement.step?.pos ?? null,
-      down: statement.down,
-      body: this.checkLoopBody(statement.body, { variable, line }),
-      line,
-    };
-  }
-
-  private checkInteger(expr: Expr, message: string): TypedExpr {
-    const value = this.checkExpr(expr);
-    if (value.type !== "int32") {
-      throw new KotobunaError(message, expr.pos);
-    }
-    return value;
-  }
-
   private checkDeclare(statement: DeclareStatement): TypedStatement {
-    const type = DECLARABLE_TYPES.get(statement.typeName);
-    if (type === undefined) {
-      throw new KotobunaError(`「${statement.typeName}」はまだ使えません`, statement.typePos);
-    }
-    // 外にある変数と同じ名前も作れない
-    const existing = this.find(statement.name);
-    if (existing !== undefined) {
-      throw new KotobunaError(
-        `「${statement.name}」はもうあります（${existing.line} 行目で作りました）`,
-        statement.namePos,
-      );
-    }
+    const type = this.declarableType(statement.typeName, statement.typePos);
+    this.rejectExisting(statement.name, statement.namePos);
 
     // 「整数の「x」は「x」」とは書けないように、変数を登録する前に値を調べる
-    const variable = { name: statement.name, type, read: false, counter: false };
-    const value = this.checkValueFor(variable, statement.value);
+    const variable: Variable = { name: statement.name, type, read: false, counter: false };
+    const value = this.checkValueFor(type, statement.value, `「${statement.name}」`);
     const line = statement.typePos.line;
-    this.scopes[this.scopes.length - 1].set(statement.name, { variable, line });
+    this.addVariable(variable, line);
     return { kind: "declare", variable, value, line };
   }
 
+  private checkDeclareArray(statement: ArrayDeclareStatement): TypedStatement {
+    const element = this.declarableType(statement.typeName, statement.typePos);
+    this.rejectExisting(statement.name, statement.namePos);
+
+    const size = this.checkInteger(statement.size, "配列の個数は整数で書いてください");
+    let value: TypedExpr | null = null;
+    if (statement.value !== null) {
+      if (statement.value.kind === "input") {
+        throw new KotobunaError("配列の最初の値に「入力」を使う書き方は、まだ決まっていません", statement.value.pos);
+      }
+      value = this.checkValueFor(element, statement.value, `「${statement.name}」の要素`);
+    }
+    const variable: Variable = { name: statement.name, type: { kind: "array", element }, read: false, counter: false };
+    const line = statement.size.pos.line;
+    this.addVariable(variable, line);
+    return { kind: "declareArray", variable, size, value, line, pos: statement.size.pos };
+  }
+
+  private declarableType(name: string, pos: Position): ScalarType {
+    const type = DECLARABLE_TYPES.get(name);
+    if (type === undefined) {
+      throw new KotobunaError(`「${name}」はまだ使えません`, pos);
+    }
+    return type;
+  }
+
+  // 外にある変数と同じ名前も作れない
+  private rejectExisting(name: string, pos: Position): void {
+    const existing = this.find(name);
+    if (existing !== undefined) {
+      throw new KotobunaError(`「${name}」はもうあります（${existing.line} 行目で作りました）`, pos);
+    }
+  }
+
+  private addVariable(variable: Variable, line: number): void {
+    this.scopes[this.scopes.length - 1].set(variable.name, { variable, line });
+  }
+
   private checkAssign(statement: AssignStatement): TypedStatement {
-    const variable = this.lookup(statement.name, statement.namePos);
+    const target = statement.target;
+    const line = target.pos.line;
+    if (target.kind === "index") {
+      const element = this.checkIndex(target);
+      const value = this.checkValueFor(element.type, statement.value, `「${element.variable.name}」の要素`);
+      return {
+        kind: "assign",
+        target: { kind: "index", variable: element.variable, index: element.index, pos: element.pos },
+        value,
+        line,
+      };
+    }
+
+    const variable = this.lookup(target.name, target.pos);
     if (variable.counter) {
       throw new KotobunaError(
-        `「${statement.name}」は数えるための変数なので、繰り返しの中では書き換えられません`,
-        statement.namePos,
+        `「${target.name}」は数えるための変数なので、繰り返しの中では書き換えられません`,
+        target.pos,
       );
     }
-    const value = this.checkValueFor(variable, statement.value);
-    return { kind: "assign", variable, value, line: statement.namePos.line };
+    if (typeof variable.type !== "string") {
+      throw new KotobunaError("配列をまるごと書き換える方法は、まだ決まっていません", target.pos);
+    }
+    const value = this.checkValueFor(variable.type, statement.value, `「${target.name}」`);
+    return { kind: "assign", target: { kind: "variable", variable }, value, line };
   }
 
   private checkCall(statement: CallStatement): TypedStatement {
@@ -260,6 +296,9 @@ class Checker {
     if (value.type === "bool") {
       throw new KotobunaError("真偽を表示する方法は、まだ決まっていません", target.pos);
     }
+    if (typeof value.type !== "string") {
+      throw new KotobunaError("配列をそのまま表示する方法は、まだ決まっていません", target.pos);
+    }
     return { kind: "print", value, line: statement.pos.line };
   }
 
@@ -273,6 +312,29 @@ class Checker {
     return { kind: "if", branches, elseBody };
   }
 
+  private checkFor(statement: ForStatement): TypedStatement {
+    const type = this.declarableType(statement.typeName, statement.typePos);
+    this.rejectExisting(statement.name, statement.namePos);
+
+    // 始め・終わり・〇ずつ は、数えるための変数を作る前に調べる
+    const from = this.checkInteger(statement.from, "始めの数は整数で書いてください");
+    const to = this.checkInteger(statement.to, "終わりの数は整数で書いてください");
+    const step = statement.step === null ? null : this.checkInteger(statement.step, "「ずつ」の数は整数で書いてください");
+    const variable: Variable = { name: statement.name, type, read: false, counter: true };
+    const line = statement.typePos.line;
+    return {
+      kind: "for",
+      variable,
+      from,
+      to,
+      step,
+      stepPos: statement.step?.pos ?? null,
+      down: statement.down,
+      body: this.checkLoopBody(statement.body, { variable, line }),
+      line,
+    };
+  }
+
   private checkCondition(expr: Expr): TypedExpr {
     const value = this.checkExpr(expr);
     if (value.type !== "bool") {
@@ -281,13 +343,16 @@ class Checker {
     return value;
   }
 
-  // 変数に入れる値。「入力」は変数の型で読むので、ここでだけ使える
-  private checkValueFor(variable: Variable, expr: Expr): TypedExpr {
-    if (expr.kind === "input") {
-      return { kind: "input", type: variable.type, pos: expr.pos };
+  // 変数や配列の要素に入れる値。「入力」は入れる先の型で読むので、ここでだけ使える
+  // name はエラーで見せる、入れる先の名前
+  private checkValueFor(type: Type, expr: Expr, name: string): TypedExpr {
+    if (expr.kind === "input" && typeof type === "string") {
+      return { kind: "input", type, pos: expr.pos };
     }
     const value = this.checkExpr(expr);
-    expectType(variable, value, expr);
+    if (!sameType(value.type, type)) {
+      throw new KotobunaError(`${name}は${typeLabel(type)}なので、${typeLabel(value.type)}は入れられません`, expr.pos);
+    }
     return value;
   }
 
@@ -307,6 +372,8 @@ class Checker {
         variable.read = true;
         return { kind: "variable", type: variable.type, variable };
       }
+      case "index":
+        return this.checkIndex(expr);
       case "negate":
         // －２１４７４８３６４８ は、ひとつの数として読む
         if (expr.operand.kind === "number") {
@@ -335,6 +402,20 @@ class Checker {
     }
   }
 
+  // 「「A」の「i」番目」。番号は 1 から数える。範囲の外かどうかは、実行するときに調べる
+  private checkIndex(expr: IndexExpr): Extract<TypedExpr, { kind: "index" }> {
+    if (expr.array.kind !== "name") {
+      throw new KotobunaError("配列の中に配列を入れる書き方は、まだ使えません", expr.counterPos);
+    }
+    const variable = this.lookup(expr.array.name, expr.array.pos);
+    if (typeof variable.type === "string") {
+      throw new KotobunaError(`「${variable.name}」は配列ではないので、「〇番目」は使えません`, expr.counterPos);
+    }
+    variable.read = true;
+    const index = this.checkInteger(expr.index, "「〇番目」の数は整数で書いてください");
+    return { kind: "index", type: variable.type.element, variable, index, pos: expr.pos };
+  }
+
   // 整数どうしは大きさも比べられる。文字列は「等しい」「等しくない」だけ
   private checkCompare(op: CompareOperator, leftExpr: Expr, rightExpr: Expr, pos: Position): TypedExpr {
     const left = this.checkExpr(leftExpr);
@@ -342,8 +423,11 @@ class Checker {
     if (left.type === "bool" || right.type === "bool") {
       throw new KotobunaError("真偽を比べる方法は、まだ決まっていません", pos);
     }
+    if (typeof left.type !== "string" || typeof right.type !== "string") {
+      throw new KotobunaError("配列をまるごと比べる方法は、まだ決まっていません", pos);
+    }
     if (left.type !== right.type) {
-      throw new KotobunaError(`${TYPE_LABELS[left.type]}と${TYPE_LABELS[right.type]}は比べられません`, pos);
+      throw new KotobunaError(`${typeLabel(left.type)}と${typeLabel(right.type)}は比べられません`, pos);
     }
     if (left.type === "string" && op !== "=" && op !== "≠") {
       throw new KotobunaError("文字列は、等しいか等しくないかだけ比べられます", pos);
@@ -359,11 +443,19 @@ class Checker {
     return value;
   }
 
+  private checkInteger(expr: Expr, message: string): TypedExpr {
+    const value = this.checkExpr(expr);
+    if (value.type !== "int32") {
+      throw new KotobunaError(message, expr.pos);
+    }
+    return value;
+  }
+
   // 計算に使う値。今は整数だけ
   private checkNumber(expr: Expr): TypedExpr {
     const value = this.checkExpr(expr);
     if (value.type !== "int32") {
-      throw new KotobunaError(`${TYPE_LABELS[value.type]}は計算に使えません`, expr.pos);
+      throw new KotobunaError(`${typeLabel(value.type)}は計算に使えません`, expr.pos);
     }
     return value;
   }
@@ -395,13 +487,4 @@ function checkInt(value: bigint, text: string, pos: Position): TypedExpr {
     throw new KotobunaError(`${text} は小さすぎて整数に入りません`, pos);
   }
   return { kind: "int", type: "int32", value };
-}
-
-function expectType(variable: Variable, value: TypedExpr, expr: Expr): void {
-  if (value.type !== variable.type) {
-    throw new KotobunaError(
-      `「${variable.name}」は${TYPE_LABELS[variable.type]}なので、${TYPE_LABELS[value.type]}は入れられません`,
-      expr.pos,
-    );
-  }
 }
