@@ -108,7 +108,7 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 | 制御 | もし、なら、違えば、繰り返す（くり返す、くりかえす）、間、抜ける、飛ばす、次へ、続ける、ずつ、増やしながら、減らしながら、にする |
 | 関数 | とは、して、する、した、返す、終わる、答え、結果、値、配列 |
 | 計算 | 足す、加える、引く、かける（掛ける）、割る（わる）、増やす、減らす、余り（あまり） |
-| 比べる | 等しい、同じ、違う、大きい、小さい、超える（こえる）、以上、以下、未満、でない、かつ（且つ）、または（又は）、もしくは |
+| 比べる | 等しい、同じ、違う、大きい、小さい、超える（こえる）、以上、以下、未満、でない、ではない、かつ（且つ）、または（又は）、もしくは |
 | 助数詞 | 個、番目、回 |
 | 型 | 整数、６４ビット整数、小数、真偽、文字 |
 | 値 | 真、偽 |
@@ -153,6 +153,7 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 - 小数でも余り（％）を使える。答えの符号は、整数と同じく割られる数に合わせる（C の fmod と同じ）
 - 小数を ＝ や ≠ で比べると警告を出す。0.1＋0.2 が 0.3 と等しくならないような、わずかなずれがあるため
 - 小数を整数に変換するときは、0 に近いほうへ切り捨てる（3.7 は 3、−3.7 は −3）
+- 真偽は「真」「偽」と書き、表示も「真」「偽」と出す。比べた答えを入れられる（「真偽の「合格」は「点数」≧６０」）
 - 型を変えるときは「「合計」を整数に変換して表示」「整数の「x」は「合計」を整数に変換した答え」のように書く。変換先の型に入りきらない値なら、実行中に日本語のエラーで止める。「変換」は最初から用意された言葉なので、自分で作る関数の名前には使えない
 
 ### 文字列
@@ -259,7 +260,7 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 | 言葉 | 意味 |
 |---|---|
 | A が B と等しい、A が B に等しい、A と B が等しい、A が B と同じ、A と B が同じ、A が B | A ＝ B |
-| A が B と違う、A と B が違う、A が B と等しくない、A と B が等しくない、A が B でない | A ≠ B |
+| A が B と違う、A と B が違う、A が B と等しくない、A と B が等しくない、A が B でない、A が B ではない | A ≠ B |
 | A が B より大きい、A が B を超える | A ＞ B |
 | A が B より小さい、A が B 未満 | A ＜ B |
 | A が B 以上 | A ≧ B |
@@ -268,6 +269,7 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 - 順番を入れ替えても同じ意味になる（「０より「N」が大きい」は「「N」が０より大きい」と同じ）
 - 「超える」は「こえる」とも書ける。ほかは漢字で書く
 - 条件は「かつ（且つ）」「または（又は、もしくは）」でつなげられる
+- 真偽や条件に「でない」「ではない」をつけると、打ち消しになる（「もし「合格」でないなら」「もし（「a」＞０かつ「b」＞０）ではないなら」）
 - 「かつ」と「または」をかっこなしで混ぜるとエラーにする。どちらを先にまとめるか二通りに取れるため。先にまとめたいほうをかっこで囲む
 - 「かつ」「または」は左から順に調べ、答えが決まったらその先は調べない（C の `&&` `||` と同じ）。「「b」≠０かつ「a」÷「b」＞２」は、「b」が 0 なら割り算をしない
 
@@ -523,7 +525,7 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 - **Tokenizing**: Anything in 「」 is a variable name and may contain any characters, including hiragana. A bare run of kanji and katakana is a function name, a type or a reserved word; function names are not enclosed. 個, 番目 and 回 right after a number are counters. Hiragana is split by longest match against particles and reserved words. A reserved word with kanji may also be written in hiragana only when ordinary Japanese also writes it that way (currently かける, わる, あまり, こえる, くり返す／くりかえす, かつ and または).
 - **Reserved words**: kept to a minimum — control (もし, なら, 違えば, 繰り返す, 間, 抜ける, 返す, とは, にする), arithmetic (足す, 加える, 引く, かける, 割る, 増やす, 減らす, 余り, also in hiragana), comparison (等しい, 同じ, 違う, 大きい, 小さい, 超える, 以上, 以下, 未満, でない, かつ, または, もしくは), counters (個, 番目, 回), types (整数, ６４ビット整数, 小数, 真偽, 文字), values (真, 偽), and AI box words (おまかせ, 例, 時間). Features like 表示 (print), 入力 (input), 和・積・商 (sum, product, quotient) and 個数・長さ・サイズ (length of an array) are built-in, not reserved words.
 - **Comments**: `＃` for a line, and lines of `＃＃＃` to enclose a block. Comments are for humans and are never sent to AI.
-- **Types**: strict and fixed-width — 整数 = `int32_t`, ６４ビット整数 = `int64_t`, 小数 = `double`, 真偽 = `bool`, 文字 = `char32_t` (holds one Japanese character). Unsigned integers are left out of the first version because they invite mistakes. 整数 is widened to ６４ビット整数 automatically when they are mixed (never the other way); number literals fit either type. Mixing an integer with 小数 in a calculation or comparison makes it 小数, but an integer-only result cannot be stored in a 小数 variable (「小数の「x」は「a」÷２」 is an error, because 7÷2 would silently be 3); write 「「a」÷２．０」 instead. 小数 literals are written as 「１．５」 (input may also use exponents such as 1e-5); 小数 is printed in the shortest form that reads back as the same value, with 3.0 shown as 「3.0」; division by zero and results too large for 小数 stop with a Japanese error; ％ works on 小数 like C's fmod; comparing 小数 with ＝ or ≠ gives a warning; converting 小数 to an integer truncates toward zero. Conversions are written 「「合計」を整数に変換して表示」 or 「〜を整数に変換した答え」, and a value that does not fit stops the program with a Japanese error.
+- **Types**: strict and fixed-width — 整数 = `int32_t`, ６４ビット整数 = `int64_t`, 小数 = `double`, 真偽 = `bool`, 文字 = `char32_t` (holds one Japanese character). Unsigned integers are left out of the first version because they invite mistakes. 整数 is widened to ６４ビット整数 automatically when they are mixed (never the other way); number literals fit either type. Mixing an integer with 小数 in a calculation or comparison makes it 小数, but an integer-only result cannot be stored in a 小数 variable (「小数の「x」は「a」÷２」 is an error, because 7÷2 would silently be 3); write 「「a」÷２．０」 instead. 小数 literals are written as 「１．５」 (input may also use exponents such as 1e-5); 小数 is printed in the shortest form that reads back as the same value, with 3.0 shown as 「3.0」; division by zero and results too large for 小数 stop with a Japanese error; ％ works on 小数 like C's fmod; comparing 小数 with ＝ or ≠ gives a warning; converting 小数 to an integer truncates toward zero. 真偽 values are written and printed as 真 and 偽; 「でない」 or 「ではない」 after a 真偽 value or a condition negates it. Conversions are written 「「合計」を整数に変換して表示」 or 「〜を整数に変換した答え」, and a value that does not fit stops the program with a Japanese error.
 - **Strings**: version 1 supports only string literals; version 2 adds a string type whose length is always counted in characters.
 - **Variables**: declared as 「型の「名前」は値」 (e.g. 整数の「個数」は３) and reassigned with 「「名前」を値にする」. A variable must always be given an initial value. A variable created inside an indented block can be used only inside it, and a variable may not reuse the name of a variable from an outer block.
 - **Printing**: 表示 prints a value followed by a newline.
