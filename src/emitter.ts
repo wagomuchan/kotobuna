@@ -1,4 +1,6 @@
+import type { BinaryOperator } from "./ast.ts";
 import type { Type, TypedExpr, TypedProgram, TypedStatement, Variable } from "./checker.ts";
+import type { Position } from "./error.ts";
 
 const HEADERS = [
   "#include <stdint.h>",
@@ -9,20 +11,131 @@ const HEADERS = [
   "#include <stdlib.h>",
 ];
 
-// 変換した C に入れる小さな関数。使ったものだけを出す
-const RUNTIME = {
-  kb_print_string: `static void kb_print_string(const char *s)
+// 変換した C に入れる小さな関数。使ったものだけを、この順番で出す
+const RUNTIME_NAMES = [
+  "kb_runtime_error",
+  "kb_overflow",
+  "kb_print_string",
+  "kb_print_int32",
+  "kb_add_int32",
+  "kb_sub_int32",
+  "kb_mul_int32",
+  "kb_div_int32",
+  "kb_mod_int32",
+  "kb_neg_int32",
+] as const;
+
+type RuntimeName = (typeof RUNTIME_NAMES)[number];
+
+interface RuntimePart {
+  deps: RuntimeName[];
+  code: string;
+}
+
+const RUNTIME: Record<RuntimeName, RuntimePart> = {
+  kb_runtime_error: {
+    deps: [],
+    code: `static _Noreturn void kb_runtime_error(int line, int column, const char *message)
+{
+    fflush(stdout);
+    fprintf(stderr, "%s の %d 行目 %d 文字目：%s\\n", kb_file, line, column, message);
+    exit(1);
+}`,
+  },
+  kb_overflow: {
+    deps: ["kb_runtime_error"],
+    code: `static _Noreturn void kb_overflow(int line, int column, bool too_big)
+{
+    kb_runtime_error(line, column, too_big
+        ? "計算の答えが大きすぎて、整数に入りません"
+        : "計算の答えが小さすぎて、整数に入りません");
+}`,
+  },
+  kb_print_string: {
+    deps: [],
+    code: `static void kb_print_string(const char *s)
 {
     fputs(s, stdout);
     putchar('\\n');
 }`,
-  kb_print_int32: `static void kb_print_int32(int32_t x)
+  },
+  kb_print_int32: {
+    deps: [],
+    code: `static void kb_print_int32(int32_t x)
 {
     printf("%" PRId32 "\\n", x);
 }`,
+  },
+  kb_add_int32: {
+    deps: ["kb_overflow"],
+    code: `static int32_t kb_add_int32(int32_t a, int32_t b, int line, int column)
+{
+    int32_t result;
+    if (__builtin_add_overflow(a, b, &result)) {
+        kb_overflow(line, column, b > 0);
+    }
+    return result;
+}`,
+  },
+  kb_sub_int32: {
+    deps: ["kb_overflow"],
+    code: `static int32_t kb_sub_int32(int32_t a, int32_t b, int line, int column)
+{
+    int32_t result;
+    if (__builtin_sub_overflow(a, b, &result)) {
+        kb_overflow(line, column, b < 0);
+    }
+    return result;
+}`,
+  },
+  kb_mul_int32: {
+    deps: ["kb_overflow"],
+    code: `static int32_t kb_mul_int32(int32_t a, int32_t b, int line, int column)
+{
+    int32_t result;
+    if (__builtin_mul_overflow(a, b, &result)) {
+        kb_overflow(line, column, (a < 0) == (b < 0));
+    }
+    return result;
+}`,
+  },
+  kb_div_int32: {
+    deps: ["kb_runtime_error", "kb_overflow"],
+    code: `static int32_t kb_div_int32(int32_t a, int32_t b, int line, int column)
+{
+    if (b == 0) {
+        kb_runtime_error(line, column, "0 で割ろうとしました");
+    }
+    if (a == INT32_MIN && b == -1) {
+        kb_overflow(line, column, true);
+    }
+    return a / b;
+}`,
+  },
+  kb_mod_int32: {
+    deps: ["kb_runtime_error"],
+    code: `static int32_t kb_mod_int32(int32_t a, int32_t b, int line, int column)
+{
+    if (b == 0) {
+        kb_runtime_error(line, column, "0 で割ろうとしました");
+    }
+    if (b == -1) {
+        return 0; /* INT32_MIN % -1 は C では動きが決まっていないので、先に答えを返す */
+    }
+    return a % b;
+}`,
+  },
+  kb_neg_int32: {
+    deps: ["kb_overflow"],
+    code: `static int32_t kb_neg_int32(int32_t a, int line, int column)
+{
+    if (a == INT32_MIN) {
+        kb_overflow(line, column, true);
+    }
+    return -a;
+}`,
+  },
 };
-
-type RuntimeName = keyof typeof RUNTIME;
 
 const C_TYPES: Record<Type, string> = {
   string: "const char *",
@@ -33,6 +146,14 @@ const C_TYPES: Record<Type, string> = {
 const PRINTERS: Record<Type, RuntimeName> = {
   string: "kb_print_string",
   int32: "kb_print_int32",
+};
+
+const BINARY_FUNCTIONS: Record<BinaryOperator, RuntimeName> = {
+  "+": "kb_add_int32",
+  "-": "kb_sub_int32",
+  "×": "kb_mul_int32",
+  "÷": "kb_div_int32",
+  "%": "kb_mod_int32",
 };
 
 class Emitter {
@@ -51,34 +172,39 @@ class Emitter {
       body.push(`    ${this.emitStatement(statement)}`);
     }
 
-    const runtime = (Object.keys(RUNTIME) as RuntimeName[])
-      .filter((name) => this.used.has(name))
-      .map((name) => RUNTIME[name] + "\n\n");
+    const parts: string[] = [HEADERS.join("\n") + "\n\n"];
+    if (this.used.has("kb_runtime_error")) {
+      parts.push(`static const char kb_file[] = ${toCString(this.fileName)};\n\n`);
+    }
+    for (const name of RUNTIME_NAMES) {
+      if (this.used.has(name)) {
+        parts.push(RUNTIME[name].code + "\n\n");
+      }
+    }
+    parts.push("int main(void)\n{\n", ...body.map((line) => line + "\n"), "    return 0;\n}\n");
+    return parts.join("");
+  }
 
-    return [
-      HEADERS.join("\n") + "\n\n",
-      ...runtime,
-      "int main(void)\n{\n",
-      ...body.map((line) => line + "\n"),
-      "    return 0;\n}\n",
-    ].join("");
+  private use(name: RuntimeName): string {
+    this.used.add(name);
+    for (const dep of RUNTIME[name].deps) {
+      this.use(dep);
+    }
+    return name;
   }
 
   private emitStatement(statement: TypedStatement): string {
     switch (statement.kind) {
-      case "declare":
-        return `${C_TYPES[statement.variable.type]} ${cName(statement.variable)} = ${this.emitExpr(statement.value)};`;
+      case "declare": {
+        const name = cName(statement.variable);
+        const declaration = `${C_TYPES[statement.variable.type]} ${name} = ${this.emitExpr(statement.value)};`;
+        return statement.variable.read ? declaration : `${declaration} (void)${name};`;
+      }
       case "assign":
         return `${cName(statement.variable)} = ${this.emitExpr(statement.value)};`;
       case "print":
-        return this.emitPrint(statement.value);
+        return `${this.use(PRINTERS[statement.value.type])}(${this.emitExpr(statement.value)});`;
     }
-  }
-
-  private emitPrint(value: TypedExpr): string {
-    const printer = PRINTERS[value.type];
-    this.used.add(printer);
-    return `${printer}(${this.emitExpr(value)});`;
   }
 
   private emitExpr(expr: TypedExpr): string {
@@ -86,15 +212,26 @@ class Emitter {
       case "string":
         return toCString(expr.value);
       case "int":
-        return expr.value.toString();
+        return expr.value === -2147483648n ? "INT32_MIN" : expr.value.toString();
       case "variable":
         return cName(expr.variable);
+      case "negate":
+        return `${this.use("kb_neg_int32")}(${this.emitExpr(expr.operand)}, ${positionArgs(expr.pos)})`;
+      case "binary": {
+        const func = this.use(BINARY_FUNCTIONS[expr.op]);
+        return `${func}(${this.emitExpr(expr.left)}, ${this.emitExpr(expr.right)}, ${positionArgs(expr.pos)})`;
+      }
     }
   }
 }
 
 export function emit(program: TypedProgram, fileName: string): string {
   return new Emitter(fileName).emitProgram(program);
+}
+
+// 実行中のエラーで場所を出すために、行と文字を渡す
+function positionArgs(pos: Position): string {
+  return `${pos.line}, ${pos.column}`;
 }
 
 // C の名前に使える文字。日本語の名前は、なるべくそのまま C に残す

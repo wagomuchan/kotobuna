@@ -20,7 +20,26 @@ export interface NameRef {
   pos: Position;
 }
 
-export type Expr = StringLiteral | NumberLiteral | NameRef;
+export type BinaryOperator = "+" | "-" | "×" | "÷" | "%";
+
+// 「２＋３」のような計算
+export interface BinaryExpr {
+  kind: "binary";
+  op: BinaryOperator;
+  left: Expr;
+  right: Expr;
+  pos: Position; // 式の始まり
+  opPos: Position; // 記号の場所
+}
+
+// 「－５」
+export interface NegateExpr {
+  kind: "negate";
+  operand: Expr;
+  pos: Position;
+}
+
+export type Expr = StringLiteral | NumberLiteral | NameRef | BinaryExpr | NegateExpr;
 
 // 「”こんにちは”を」のように、助詞をつけて関数に渡す値
 export interface Argument {

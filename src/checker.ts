@@ -1,4 +1,12 @@
-import type { AssignStatement, CallStatement, DeclareStatement, Expr, Program, Statement } from "./ast.ts";
+import type {
+  AssignStatement,
+  BinaryOperator,
+  CallStatement,
+  DeclareStatement,
+  Expr,
+  Program,
+  Statement,
+} from "./ast.ts";
 import { KotobunaError, type Position } from "./error.ts";
 
 // 型チェックを済ませたあとの形。C の出力はこれだけを見る
@@ -8,12 +16,15 @@ export type Type = "string" | "int32";
 export interface Variable {
   name: string;
   type: Type;
+  read: boolean; // 一度でも値を読んだか。読まない変数は、C で警告が出ないようにする
 }
 
 export type TypedExpr =
   | { kind: "string"; type: "string"; value: string }
   | { kind: "int"; type: "int32"; value: bigint }
-  | { kind: "variable"; type: Type; variable: Variable };
+  | { kind: "variable"; type: Type; variable: Variable }
+  | { kind: "binary"; type: "int32"; op: BinaryOperator; left: TypedExpr; right: TypedExpr; pos: Position }
+  | { kind: "negate"; type: "int32"; operand: TypedExpr; pos: Position };
 
 export type TypedStatement =
   | { kind: "declare"; variable: Variable; value: TypedExpr; line: number }
@@ -32,6 +43,7 @@ const TYPE_LABELS: Record<Type, string> = {
 // 変数を作るときに書ける型
 const DECLARABLE_TYPES = new Map<string, Type>([["整数", "int32"]]);
 
+const INT32_MIN = -2147483648n;
 const INT32_MAX = 2147483647n;
 
 export function check(program: Program): TypedProgram {
@@ -71,7 +83,7 @@ class Checker {
 
     // 「整数の「x」は「x」」とは書けないように、値を先に調べる
     const value = this.checkExpr(statement.value);
-    const variable = { name: statement.name, type };
+    const variable = { name: statement.name, type, read: false };
     expectType(variable, value, statement.value);
     const line = statement.typePos.line;
     this.variables.set(statement.name, { variable, line });
@@ -114,15 +126,37 @@ class Checker {
       case "string":
         return { kind: "string", type: "string", value: expr.value };
       case "number":
-        if (expr.value > INT32_MAX) {
-          throw new KotobunaError(`${expr.text} は大きすぎて整数に入りません`, expr.pos);
-        }
-        return { kind: "int", type: "int32", value: expr.value };
+        return checkInt(expr.value, expr.text, expr.pos);
       case "name": {
         const variable = this.lookup(expr.name, expr.pos);
+        variable.read = true;
         return { kind: "variable", type: variable.type, variable };
       }
+      case "negate":
+        // －２１４７４８３６４８ は、ひとつの数として読む
+        if (expr.operand.kind === "number") {
+          return checkInt(-expr.operand.value, `-${expr.operand.text}`, expr.pos);
+        }
+        return { kind: "negate", type: "int32", operand: this.checkNumber(expr.operand), pos: expr.pos };
+      case "binary":
+        return {
+          kind: "binary",
+          type: "int32",
+          op: expr.op,
+          left: this.checkNumber(expr.left),
+          right: this.checkNumber(expr.right),
+          pos: expr.opPos,
+        };
     }
+  }
+
+  // 計算に使う値。今は整数だけ
+  private checkNumber(expr: Expr): TypedExpr {
+    const value = this.checkExpr(expr);
+    if (value.type !== "int32") {
+      throw new KotobunaError(`${TYPE_LABELS[value.type]}は計算に使えません`, expr.pos);
+    }
+    return value;
   }
 
   private lookup(name: string, pos: Position): Variable {
@@ -132,6 +166,16 @@ class Checker {
     }
     return entry.variable;
   }
+}
+
+function checkInt(value: bigint, text: string, pos: Position): TypedExpr {
+  if (value > INT32_MAX) {
+    throw new KotobunaError(`${text} は大きすぎて整数に入りません`, pos);
+  }
+  if (value < INT32_MIN) {
+    throw new KotobunaError(`${text} は小さすぎて整数に入りません`, pos);
+  }
+  return { kind: "int", type: "int32", value };
 }
 
 function expectType(variable: Variable, value: TypedExpr, expr: Expr): void {

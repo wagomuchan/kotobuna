@@ -5,7 +5,8 @@ export type TokenKind =
   | "string" // ” で囲んだ文字列
   | "number" // 数
   | "word" // 漢字・カタカナの塊（関数の名前・型・予約語）
-  | "kana"; // ひらがなの言葉（助詞・予約語）
+  | "kana" // ひらがなの言葉（助詞・予約語）
+  | "symbol"; // ＋－×÷％（）
 
 export interface Token {
   kind: TokenKind;
@@ -27,6 +28,32 @@ const KANA_WORDS = ["を", "の", "は", "にする"];
 
 // 数字で始まる予約語
 const DIGIT_WORDS = ["64ビット整数"];
+
+// 記号。NFKC で変換したあとの文字から、Kotobuna の記号への対応
+const SYMBOLS = new Map([
+  ["+", "+"],
+  ["-", "-"],
+  ["\u2212", "-"], // −（数学のマイナス）
+  ["×", "×"],
+  ["÷", "÷"],
+  ["%", "%"],
+  ["(", "("],
+  [")", ")"],
+]);
+
+// エラーで見せるときの記号
+const SYMBOL_LABELS = new Map([
+  ["+", "＋"],
+  ["-", "－"],
+  ["%", "％"],
+  ["(", "（"],
+  [")", "）"],
+]);
+
+// エラーメッセージの中で、トークンを書いたときの形で見せる
+export function tokenLabel(token: Token): string {
+  return token.kind === "symbol" ? (SYMBOL_LABELS.get(token.text) ?? token.text) : token.text;
+}
 
 const WORD_CHAR = /[\p{Script=Han}\p{Script=Katakana}ー]/u;
 const HIRAGANA = /\p{Script=Hiragana}/u;
@@ -220,6 +247,13 @@ function readTokens(items: Item[], line: number): Token[] {
       }
       tokens.push({ kind: "kana", text: word, pos });
       i += Array.from(word).length;
+      continue;
+    }
+
+    const symbol = SYMBOLS.get(item.char);
+    if (symbol !== undefined) {
+      tokens.push({ kind: "symbol", text: symbol, pos });
+      i++;
       continue;
     }
 
