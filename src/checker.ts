@@ -24,7 +24,8 @@ export type TypedExpr =
   | { kind: "int"; type: "int32"; value: bigint }
   | { kind: "variable"; type: Type; variable: Variable }
   | { kind: "binary"; type: "int32"; op: BinaryOperator; left: TypedExpr; right: TypedExpr; pos: Position }
-  | { kind: "negate"; type: "int32"; operand: TypedExpr; pos: Position };
+  | { kind: "negate"; type: "int32"; operand: TypedExpr; pos: Position }
+  | { kind: "input"; type: Type; pos: Position };
 
 export type TypedStatement =
   | { kind: "declare"; variable: Variable; value: TypedExpr; line: number }
@@ -81,10 +82,9 @@ class Checker {
       );
     }
 
-    // 「整数の「x」は「x」」とは書けないように、値を先に調べる
-    const value = this.checkExpr(statement.value);
+    // 「整数の「x」は「x」」とは書けないように、変数を登録する前に値を調べる
     const variable = { name: statement.name, type, read: false };
-    expectType(variable, value, statement.value);
+    const value = this.checkValueFor(variable, statement.value);
     const line = statement.typePos.line;
     this.variables.set(statement.name, { variable, line });
     return { kind: "declare", variable, value, line };
@@ -92,8 +92,7 @@ class Checker {
 
   private checkAssign(statement: AssignStatement): TypedStatement {
     const variable = this.lookup(statement.name, statement.namePos);
-    const value = this.checkExpr(statement.value);
-    expectType(variable, value, statement.value);
+    const value = this.checkValueFor(variable, statement.value);
     return { kind: "assign", variable, value, line: statement.namePos.line };
   }
 
@@ -128,8 +127,23 @@ class Checker {
     return { kind: "print", value: this.checkExpr(target), line: statement.pos.line };
   }
 
+  // 変数に入れる値。「入力」は変数の型で読むので、ここでだけ使える
+  private checkValueFor(variable: Variable, expr: Expr): TypedExpr {
+    if (expr.kind === "input") {
+      return { kind: "input", type: variable.type, pos: expr.pos };
+    }
+    const value = this.checkExpr(expr);
+    expectType(variable, value, expr);
+    return value;
+  }
+
   private checkExpr(expr: Expr): TypedExpr {
     switch (expr.kind) {
+      case "input":
+        throw new KotobunaError(
+          "「入力」は、変数に入れるときだけ使えます（例：整数の「N」は入力、「N」を入力にする）",
+          expr.pos,
+        );
       case "string":
         return { kind: "string", type: "string", value: expr.value };
       case "number":

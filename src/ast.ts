@@ -41,7 +41,13 @@ export interface NegateExpr {
   grouped: boolean;
 }
 
-export type Expr = StringLiteral | NumberLiteral | NameRef | BinaryExpr | NegateExpr;
+// 標準入力から一つ読む
+export interface InputExpr {
+  kind: "input";
+  pos: Position;
+}
+
+export type Expr = StringLiteral | NumberLiteral | NameRef | BinaryExpr | NegateExpr | InputExpr;
 
 // 「”こんにちは”を」のように、助詞をつけて渡す値
 export interface Argument {

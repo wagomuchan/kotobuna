@@ -515,6 +515,8 @@ class LineParser {
     this.index++;
 
     switch (token.kind) {
+      case "word":
+        return { kind: "input", pos: token.pos };
       case "string":
         return { kind: "string", value: token.text, pos: token.pos };
       case "number":
@@ -580,7 +582,18 @@ function isSymbol(token: Token, text: string): boolean {
 }
 
 function isPrimaryStart(token: Token): boolean {
-  return token.kind === "string" || token.kind === "number" || token.kind === "name" || isSymbol(token, "(");
+  switch (token.kind) {
+    case "string":
+    case "number":
+    case "name":
+      return true;
+    case "word":
+      return token.text === "入力";
+    case "symbol":
+      return token.text === "(";
+    default:
+      return false;
+  }
 }
 
 function isNounStart(token: Token): boolean {

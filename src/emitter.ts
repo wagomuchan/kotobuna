@@ -9,12 +9,16 @@ const HEADERS = [
   "#include <inttypes.h>",
   "#include <stdio.h>",
   "#include <stdlib.h>",
+  "#include <string.h>",
 ];
 
 // 変換した C に入れる小さな関数。使ったものだけを、この順番で出す
 const RUNTIME_NAMES = [
   "kb_runtime_error",
   "kb_overflow",
+  "kb_read_word",
+  "kb_input_error",
+  "kb_input_int32",
   "kb_print_string",
   "kb_print_int32",
   "kb_add_int32",
@@ -49,6 +53,143 @@ const RUNTIME: Record<RuntimeName, RuntimePart> = {
     kb_runtime_error(line, column, too_big
         ? "計算の答えが大きすぎて、整数に入りません"
         : "計算の答えが小さすぎて、整数に入りません");
+}`,
+  },
+  kb_read_word: {
+    deps: [],
+    code: `#define KB_WORD_SIZE 256
+
+/* 入力から読んだ一つ */
+typedef struct {
+    char shown[KB_WORD_SIZE]; /* 入力に書いてあったとおりの形。エラーで見せる */
+    char ascii[KB_WORD_SIZE]; /* 全角を半角にそろえた形 */
+    bool too_long;
+} kb_word;
+
+static bool kb_is_space(long code)
+{
+    return code == ' ' || code == '\\t' || code == '\\n' || code == '\\r' || code == '\\v' || code == '\\f'
+        || code == 0x3000;
+}
+
+/* 全角の英数字・記号（U+FF01 から U+FF5E）と、数学のマイナス（U+2212）を半角にそろえる */
+static char kb_ascii_of(long code)
+{
+    if (code >= 0xff01 && code <= 0xff5e) {
+        return (char)(code - 0xfee0);
+    }
+    if (code == 0x2212) {
+        return '-';
+    }
+    if (code < 0x80) {
+        return (char)code;
+    }
+    return '?';
+}
+
+/* UTF-8 の 1 文字を読んで、文字の番号を返す。bytes には読んだとおりのバイトを入れる。入力の終わりなら -1 */
+static long kb_read_char(char bytes[4], int *length)
+{
+    int c = getchar();
+    if (c == EOF) {
+        return -1;
+    }
+    bytes[0] = (char)c;
+    *length = 1;
+    if (c < 0x80) {
+        return c;
+    }
+    int extra = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : c >= 0xc0 ? 1 : 0;
+    if (extra == 0) {
+        return 0xfffd; /* 壊れた UTF-8 */
+    }
+    long code = c & (extra == 1 ? 0x1f : extra == 2 ? 0x0f : 0x07);
+    for (int i = 0; i < extra; i++) {
+        int next = getchar();
+        if (next == EOF || (next & 0xc0) != 0x80) {
+            if (next != EOF) {
+                ungetc(next, stdin);
+            }
+            return 0xfffd; /* 壊れた UTF-8 */
+        }
+        bytes[*length] = (char)next;
+        (*length)++;
+        code = (code << 6) | (next & 0x3f);
+    }
+    return code;
+}
+
+/* 空白と改行で区切った一つを読む。全角スペースも区切りとして読む。入力がもうなければ false */
+static bool kb_read_word(kb_word *word)
+{
+    char bytes[4];
+    int length;
+    long code;
+    do {
+        code = kb_read_char(bytes, &length);
+        if (code < 0) {
+            return false;
+        }
+    } while (kb_is_space(code));
+
+    size_t shown = 0;
+    size_t ascii = 0;
+    word->too_long = false;
+    while (code >= 0 && !kb_is_space(code)) {
+        if (shown + (size_t)length < KB_WORD_SIZE && ascii + 1 < KB_WORD_SIZE) {
+            memcpy(word->shown + shown, bytes, (size_t)length);
+            shown += (size_t)length;
+            word->ascii[ascii] = kb_ascii_of(code);
+            ascii++;
+        } else {
+            word->too_long = true;
+        }
+        code = kb_read_char(bytes, &length);
+    }
+    word->shown[shown] = '\\0';
+    word->ascii[ascii] = '\\0';
+    return true;
+}`,
+  },
+  kb_input_error: {
+    deps: ["kb_runtime_error", "kb_read_word"],
+    code: `static _Noreturn void kb_input_error(int line, int column, const kb_word *word, const char *reason)
+{
+    char message[KB_WORD_SIZE + 128];
+    snprintf(message, sizeof message, "入力の「%s%s」%s", word->shown, word->too_long ? "…" : "", reason);
+    kb_runtime_error(line, column, message);
+}`,
+  },
+  kb_input_int32: {
+    deps: ["kb_read_word", "kb_input_error"],
+    code: `static int32_t kb_input_int32(int line, int column)
+{
+    kb_word word;
+    if (!kb_read_word(&word)) {
+        kb_runtime_error(line, column, "入力がもうありません");
+    }
+    const char *p = word.ascii;
+    bool negative = false;
+    if (*p == '+' || *p == '-') {
+        negative = *p == '-';
+        p++;
+    }
+    if (*p == '\\0') {
+        kb_input_error(line, column, &word, "は整数として読めません");
+    }
+    int64_t value = 0;
+    for (; *p != '\\0'; p++) {
+        if (*p < '0' || *p > '9') {
+            kb_input_error(line, column, &word, "は整数として読めません");
+        }
+        if (value <= INT32_MAX + 1LL) { /* これ以上大きくなっても結果は同じなので、あふれないように止める */
+            value = value * 10 + (*p - '0');
+        }
+    }
+    if (word.too_long || value > (negative ? INT32_MAX + 1LL : INT32_MAX)) {
+        kb_input_error(line, column, &word, negative ? "は小さすぎて整数に入りません" : "は大きすぎて整数に入りません");
+    }
+    return (int32_t)(negative ? -value : value);
 }`,
   },
   kb_print_string: {
@@ -148,6 +289,12 @@ const PRINTERS: Record<Type, RuntimeName> = {
   int32: "kb_print_int32",
 };
 
+// 「入力」で使う関数。型ごとに違う
+const INPUT_FUNCTIONS: Record<Type, RuntimeName | null> = {
+  string: null,
+  int32: "kb_input_int32",
+};
+
 const BINARY_FUNCTIONS: Record<BinaryOperator, RuntimeName> = {
   "+": "kb_add_int32",
   "-": "kb_sub_int32",
@@ -217,6 +364,13 @@ class Emitter {
         return cName(expr.variable);
       case "negate":
         return `${this.use("kb_neg_int32")}(${this.emitExpr(expr.operand)}, ${positionArgs(expr.pos)})`;
+      case "input": {
+        const func = INPUT_FUNCTIONS[expr.type];
+        if (func === null) {
+          throw new Error(`${expr.type} は入力で読めないはず`);
+        }
+        return `${this.use(func)}(${positionArgs(expr.pos)})`;
+      }
       case "binary": {
         const func = this.use(BINARY_FUNCTIONS[expr.op]);
         return `${func}(${this.emitExpr(expr.left)}, ${this.emitExpr(expr.right)}, ${positionArgs(expr.pos)})`;
