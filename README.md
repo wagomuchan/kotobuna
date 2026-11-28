@@ -1,0 +1,360 @@
+# Kotobuna（ことぶな）
+
+**AI に任せた範囲を証明できる、日本語のプログラミング言語**
+
+> 状態：構想段階（実装前）。2026年11月28日に構想を公開しました。
+
+[English version is below.](#english)
+
+---
+
+## ことぶなとは
+
+ことぶなは、難しいところだけを AI に任せられる日本語のプログラミング言語です。プログラムの中で「ここは難しい」と思った関数に AI ボックスを置くと、その中身だけを AI が C 言語で書きます。
+
+人間が書いた部分と AI が書いた部分は、別々のファイルに分けて保存されます。そのため、どこまでを人間が書き、どこからを AI に任せたのかを、自己申告ではなく言語の仕組みとして示すことができます。
+
+## 目的と強み
+
+### 1. 人間と AI の境界がわかる
+
+ソースファイルは、一文字残らず人間が書いたものです。AI が書いた中身は専用のファイルにだけ置かれます。ボックスを数えれば、プログラムのどれだけを AI が書いたのかもコンパイラが示せます。
+
+### 2. 残るのは「AI に頼んだ内容」
+
+普通の AI によるコード補完では、AI が書いたコードがソースに貼り付けられ、何を頼んだかは消えてしまいます。ことぶなでは逆に、ソースに残るのはお願いの文章で、AI が書いた中身はビルド成果物として扱います。C のプログラマーがアセンブリではなく C を直すように、直したいときはお願いの文章を直します。
+
+### 3. 人間と AI の認識のずれを防ぐ
+
+AI に任せる部分ほど、人間が約束を固めておくべきだと考えて設計しています。
+
+- 関数の型は人間が厳密に決め、AI は関数の中身しか書けない
+- ボックスに例を添えると、AI が書いた中身でコンパイラが実際に確かめる
+- 判断が分かれる点（例：0 を自然数に含めるか）は、コンパイル中に AI が人間に質問する
+
+### 4. 全角モードのまま最後まで書ける
+
+日本語入力の全角モードと半角モードを一度も切り替えずに、プログラムを最初から最後まで書けることを目指しています。
+
+### 5. 日本語の文章に近い書き心地
+
+「漢字・カタカナは名前、ひらがなは文法」というルールで、文章に近い書き方とコンパイラの作りやすさを両立させます。
+
+## 書き心地の例
+
+```
+＃ 税込の値段を計算する
+小数の値段を税込計算して小数を返すとは
+　値段に１．１をかけて返す
+
+＃ 難しいところは AI におまかせ
+整数の数を素数判定して真偽を返すとは
+　（ＡＩにおまかせ：数が素数なら真を返す）
+　例：２なら真、１なら偽、０なら偽
+
+もし７を素数判定して真なら
+　「素数です」を表示
+違えば
+　「素数ではありません」を表示
+```
+
+## 先行事例との違い
+
+AI が型付きの穴を埋めるという考え方自体は、ことぶなが最初ではありません。調べた範囲では、次のような先行事例があります。
+
+- [SLOP](https://github.com/rhinoman/slop)：型付きホールを LLM が埋め、型や例で生成を縛る。C に変換する
+- [JibL](https://github.com/jib63/JibL)：`@ai "..."` と書くと関数の本体を AI が生成してキャッシュする
+- [lengua](https://github.com/laughing-hermit/lengua)：自然言語の仕様と生成コードを、署名付きのロックファイルで同期させる
+- [Statically Contextualizing Large Language Models with Typed Holes](https://arxiv.org/abs/2409.00921)：型付きホールの環境 Hazel に LLM のコード生成を組み込んだ研究（OOPSLA 2024）
+
+ことぶなの独自性は、次の組み合わせにあると考えています。2026年11月28日の時点で、同じ組み合わせの言語は見つかりませんでした。
+
+- 日本語で書け、全角モードだけで完結する
+- 人間の書いた部分、AI の書いた部分、AI との相談の経緯を、三つのファイルに分けて残す
+- 「AI に任せた範囲を証明できること」を、言語の目的そのものにしている
+
+## 言語の設計
+
+### 文字と入力
+
+- 全角と半角の数字・記号は同じものとして読む（Unicode の NFKC 正規化）
+- ＋－＝＜＞ はそのまま使え、× と ÷ の代わりに「かける」「わる」とも書ける
+- 字下げは全角スペースで行う
+- 文字列は「」で囲む
+
+### 単語の切り方
+
+日本語はスペースで単語を区切らないため、次のルールで単語を切ります。
+
+- 漢字・カタカナ・数字が続いている塊は、まるごと一つの名前として扱う
+- ひらがなの部分は、助詞と予約語の一覧から一番長く一致するもので切る（「をかけて」は「を」と「かけて」）
+- 名前どうしの間には必ず助詞をはさむ
+- ひらがなだけの名前は使えない（「もしもし」は名前にできないが、「モシモシ」はよい。「」の中の文字列は自由）
+- 名前は塊ごと比べるので、「真」が予約語でも「真理」という名前は使える
+
+### 予約語
+
+予約語はできるだけ少なくします。
+
+| 種類 | 予約語 |
+|---|---|
+| 制御 | もし、なら、違えば、繰り返す、間、返す、とは |
+| 型 | 整数、６４ビット整数、小数、真偽、文字 |
+| 値 | 真、偽 |
+| ボックス | ＡＩにおまかせ、例、時間 |
+
+「返す」のように漢字に送り仮名がつく予約語は、「漢字＋送り仮名」の形で一覧に登録して区別します。「表示」のような機能は予約語にせず、最初から用意された関数にします。
+
+### コメント
+
+```
+＃ 一行のコメント
+
+＃＃＃
+まとめて
+コメントにする
+＃＃＃
+```
+
+コメントは人間向けのメモで、AI には渡しません。AI へのお願いはボックスにだけ書きます。
+
+### 型
+
+型は厳密に書きます。C の `int` のように環境で大きさが変わる型は使わず、ビット数の決まった型に対応させます。
+
+| ことぶな | C |
+|---|---|
+| 整数 | `int32_t` |
+| ６４ビット整数 | `int64_t` |
+| 小数 | `double` |
+| 真偽 | `bool` |
+| 文字 | `char32_t`（日本語 1 文字が入る） |
+
+符号なし整数は第一版には入れません。符号ありとの比較や引き算で間違えやすく、認識のずれを防ぐという方針と合わないためです。
+
+### 文字列
+
+- 第一版：「」で書いた決まった文字列だけを使える。表示や比較はできるが、つなげたり書き換えたりはできない
+- 第二版：文字列の型を追加し、つなげる・長さを数えるなどの機能を用意する。長さは必ず文字数で数える
+
+### 関数
+
+関数は「〜とは」で定義します。辞書で言葉を説明するときの形です。
+
+```
+小数の値段を税込計算して小数を返すとは
+　値段に１．１をかけて返す
+
+５００を税込計算して表示
+```
+
+- 引数と戻り値の型は定義の文の中に書く
+- 助詞が引数の名前になる。「値段に税率をかける」と「税率を値段にかける」は同じ意味になる
+- 「〜して」で、結果を次の処理に渡せる
+
+## AI ボックス
+
+### 書き方
+
+関数の本体を（ＡＩにおまかせ：…）にすると、その中身を AI が書きます。
+
+```
+整数の数を素数判定して真偽を返すとは
+　（ＡＩにおまかせ：数が素数なら真を返す）
+　例：２なら真、１なら偽、０なら偽
+　時間：１０秒
+```
+
+### AI が書けるもの・書けないもの
+
+- AI はボックスの関数の中身だけを C で書く。関数の名前・引数・戻り値の型は人間の書いた定義から変換され、AI は変えられない
+- ボックスの中では計算だけができる。`#include` と外部の関数の呼び出しはコンパイラが弾く
+
+### 例による確認
+
+- 「例：」に書いた入力で、AI が書いた中身をコンパイラが実際に動かし、答えが合うかを確かめる
+- 動かす時間は基本 2 秒で打ち切る。重い計算をするボックスだけ、「時間：」で人間が明示的に延ばす
+- 打ち切ったときは、「例と答えが違う」のか「時間切れ」なのかを区別して伝え、記録にも残す
+
+### 中身ができるまで
+
+1. AI が中身を書く
+2. gcc に通し、エラーが出たら AI が書き直す
+3. 例を動かして確かめる
+4. 人間に中身を見せ、OK をもらってから固定する（書き直しのときは、前の中身との違いを見せる）
+
+## 三つのファイル
+
+| ファイル | 中身 | 書く人 |
+|---|---|---|
+| ソース | ことぶなのプログラム | 人間だけ |
+| 固定ファイル | 関数名、お願いの文章、AI が書いた中身 | AI |
+| 記録 | いつ、どのモデルで、どのボックスを作り直したか。AI に何を聞かれて何と答えたか。どの中身に OK を出したか | コンパイラ |
+
+- お願いの文章が保存済みのものと同じなら、固定された中身をそのまま使う。少しでも変わったら、そのボックスだけ作り直す
+- 相談で人間が答えた内容はソースに書き足さず、記録に残す。次のコンパイルでは記録の答えを AI に渡すので、同じことを二度聞かれない
+- 使ったモデルの名前も残すので、中身が変わったときに理由がわかる
+- ソースと固定ファイルを Git で共有すれば、他の人は AI を呼ばずに同じプログラムを動かせる
+
+## コンパイルの二つのモード
+
+- **相談モード**：AI が迷った点を人間に質問しながらコンパイルする
+- **黙ってコンパイルするモード**：自動ビルドのように人がいない場面のために、固定ファイルと記録だけを使って質問せずにコンパイルする
+
+## エラー
+
+- ことぶなのエラーは日本語で出す
+- gcc のエラーは英語のまま出す。ただし変換した C に `#line` を入れ、行番号がことぶなのソースか固定ファイルを指すようにする。どちらを指すかで、人間の書いた部分と AI の書いた部分のどちらで起きたかがわかる
+- 型のチェックをことぶな側で済ませ、AI が中身を書いた時点で gcc に通すことで、gcc のエラーが出る場面をできるだけ減らす
+
+## 仕組み
+
+```
+ソース → kotobuna コマンド → サーバー（日本語から C への変換、AI の呼び出し）
+                                          ↓
+         手元の gcc / clang ←―――――― C のコード
+```
+
+- **使う人**：C 言語を使える人。gcc か clang が入っている前提
+- **コマンド**：npm で配布する小さなコマンド。ソースをサーバーに送り、C のコードを受け取って手元でビルドする
+- **サーバー**：Cloudflare Workers。AI の API キーはサーバーだけが持ち、回数制限をかける
+- **コンパイラ**：TypeScript で書く
+- **AI**：Claude API
+- **将来**：ブラウザで試せるプレイグラウンド（C を WebAssembly に変換）
+
+## 第一版のゴール
+
+標準入出力だけを使う、競技プログラミングのような問題が解けること。目安として、AtCoder の過去問（ABC の A・B 問題）を練習として解いてみます。コンテスト本番では生成 AI の利用規定に反するため、ことぶなは使いません。
+
+そのために、第一版には標準入力を読む機能と、長さの決まった配列が必要です。
+
+## まだ決まっていないこと
+
+- 変数の型の書き方
+- 配列と入力の書き方
+- 繰り返しの書き方の細部
+- ファイルの拡張子、固定ファイルと記録の形式
+- 「ＡＩにおまかせ」は英字の ＡＩ を含むため、ローマ字入力の全角モードでは「あい」になってしまう。全角モードだけで打てる書き方に見直す
+- 文字列の型（第二版）
+
+## 名前の由来
+
+こと（ことば）と Buna（エチオピアの言葉でコーヒー）を合わせた名前です。作者の数式処理ライブラリ [SymBuna](https://github.com/wagomuchan/symbuna) の兄弟にあたります。
+
+## ライセンス
+
+[MIT License](LICENSE)
+
+---
+
+<a id="english"></a>
+
+# Kotobuna (English)
+
+**A Japanese programming language that can prove which parts were left to AI**
+
+> Status: concept stage (not yet implemented). The concept was published on November 28, 2026.
+
+## What is Kotobuna?
+
+Kotobuna is a programming language written in Japanese that lets you hand only the hard parts to AI. When you place an AI box in a function you find difficult, AI writes only the body of that function, in C.
+
+The parts written by humans and the parts written by AI are stored in separate files. This makes it possible to show where the human's work ends and the AI's work begins, as a property guaranteed by the language rather than a self-report.
+
+## Goals and strengths
+
+1. **The boundary between human and AI is visible.** The source file contains only what a human wrote. Everything AI wrote lives in a separate file, and the compiler can report how much of a program was written by AI.
+2. **What remains is the request, not the generated code.** With ordinary AI code completion, generated code is pasted into the source and the request is lost. In Kotobuna, the source keeps the request, and the AI-written body is treated as a build artifact. Just as a C programmer edits C rather than the generated assembly, you edit the request rather than the generated code.
+3. **Preventing mismatches between human and AI.** The more you leave to AI, the more firmly the human should fix the contract. Function types are defined strictly by the human, and AI can only write the body. Examples attached to a box are actually run against the AI-written body. When a decision could go either way (for example, whether 0 is a natural number), AI asks the human during compilation.
+4. **Written entirely in full-width (Japanese IME) mode.** The goal is to write a whole program without ever switching between full-width and half-width input modes.
+5. **Reads like Japanese prose.** Kanji and katakana are names; hiragana is grammar. This keeps the language close to natural Japanese while keeping the compiler simple.
+
+## Example
+
+```
+＃ Calculate a price including tax
+小数の値段を税込計算して小数を返すとは
+　値段に１．１をかけて返す
+
+＃ Leave the hard part to AI
+整数の数を素数判定して真偽を返すとは
+　（ＡＩにおまかせ：数が素数なら真を返す）
+　例：２なら真、１なら偽、０なら偽
+
+もし７を素数判定して真なら
+　「素数です」を表示
+違えば
+　「素数ではありません」を表示
+```
+
+## Prior work and what is different
+
+The idea of AI filling typed holes is not new. Related work includes [SLOP](https://github.com/rhinoman/slop) (LLM-filled typed holes, transpiles to C), [JibL](https://github.com/jib63/JibL) (`@ai` generates and caches function bodies), [lengua](https://github.com/laughing-hermit/lengua) (natural-language specs kept in sync with generated code via a signed lock file), and [research integrating LLMs with typed holes in Hazel](https://arxiv.org/abs/2409.00921) (OOPSLA 2024).
+
+Kotobuna's originality lies in this combination, which we could not find elsewhere as of November 28, 2026:
+
+- It is written in Japanese and can be typed entirely in full-width mode.
+- It keeps three separate files: what the human wrote, what AI wrote, and the record of the human–AI consultation.
+- Proving which parts were left to AI is the purpose of the language itself.
+
+## Language design
+
+- **Input**: Full-width and half-width digits and symbols are treated as the same (Unicode NFKC normalization). Indentation uses full-width spaces. Strings are enclosed in 「」.
+- **Tokenizing**: A run of kanji, katakana and digits is one name. Hiragana is split by longest match against particles and reserved words. Names must be separated by particles. Hiragana-only names are not allowed.
+- **Reserved words**: kept to a minimum — control (もし, なら, 違えば, 繰り返す, 間, 返す, とは), types (整数, ６４ビット整数, 小数, 真偽, 文字), values (真, 偽), and AI box words (ＡＩにおまかせ, 例, 時間). Features like 表示 (print) are built-in functions, not reserved words.
+- **Comments**: `＃` for a line, and lines of `＃＃＃` to enclose a block. Comments are for humans and are never sent to AI.
+- **Types**: strict and fixed-width — 整数 = `int32_t`, ６４ビット整数 = `int64_t`, 小数 = `double`, 真偽 = `bool`, 文字 = `char32_t` (holds one Japanese character). Unsigned integers are left out of the first version because they invite mistakes.
+- **Strings**: version 1 supports only string literals; version 2 adds a string type whose length is always counted in characters.
+- **Functions**: defined with 「〜とは」 ("… means …"). Argument and return types are written in the definition. Particles act as argument names, so argument order does not matter. 「〜して」 passes a result on to the next step.
+
+## AI boxes
+
+- Writing （ＡＩにおまかせ：…） as a function body lets AI write it.
+- AI writes only the body, in C. The function's name, parameters and return type come from the human's definition and cannot be changed by AI.
+- Inside a box, only computation is allowed. `#include` and calls to external functions are rejected by the compiler.
+- Examples written after 「例：」 are run against the AI-written body. Runs time out after 2 seconds by default; a human can extend this per box with 「時間：」. A wrong answer and a timeout are reported separately.
+- Flow: AI writes the body → it is checked with gcc and rewritten on error → examples are run → the human reviews it (with a diff when regenerated) and approves it before it is fixed.
+
+## Three files
+
+| File | Contents | Written by |
+|---|---|---|
+| Source | the Kotobuna program | humans only |
+| Fixed file | function name, request, AI-written body | AI |
+| Record | when, with which model, which boxes were regenerated; what AI asked and what the human answered; what was approved | the compiler |
+
+- If a request is unchanged, the fixed body is reused; if it changes at all, only that box is regenerated.
+- Answers given during consultation are kept in the record, not added to the source, and passed to AI on the next compilation.
+- Sharing the source and the fixed file through Git lets others run the same program without calling AI.
+
+## Compilation modes and errors
+
+- **Consultation mode** asks the human when AI is unsure; **silent mode** compiles only from the fixed file and the record, for automated builds.
+- Kotobuna's own errors are in Japanese. gcc errors are shown as they are, but `#line` directives make them point to the Kotobuna source or the fixed file, which also shows whether the error is in the human part or the AI part.
+
+## Architecture
+
+- Users are expected to know C and have gcc or clang installed.
+- A small command distributed via npm sends the source to a server and builds the returned C code locally.
+- The server runs on Cloudflare Workers, converts Kotobuna to C and calls AI (Claude API). Only the server holds the API key, and requests are rate-limited.
+- The compiler will be written in TypeScript. A browser playground (C to WebAssembly) is planned for the future.
+
+## First milestone
+
+Solving competitive-programming-style problems that use only standard input and output, measured by practicing on past AtCoder problems (ABC A and B). Kotobuna will not be used in live contests, as that would break their rules on generative AI.
+
+## Open questions
+
+- How to write variable types, arrays and input
+- Details of loops
+- File extensions and the formats of the fixed file and the record
+- 「ＡＩにおまかせ」 contains the Latin letters ＡＩ, which romaji input turns into 「あい」 in full-width mode; the box syntax needs to be revised so it can be typed in full-width mode alone
+- A string type (version 2)
+
+## Name
+
+Koto (from *kotoba*, "words") + Buna (the Ethiopian word for coffee). A sibling of the author's computer algebra library [SymBuna](https://github.com/wagomuchan/symbuna).
+
+## License
+
+[MIT License](LICENSE)
