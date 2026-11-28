@@ -201,6 +201,14 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 - 漢字でもひらがなでも書ける（足す／たす、加える／くわえる、引く／ひく、かける／掛ける、割る／わる、余り／あまり、増やす／ふやす、減らす／へらす）
 - 和・積・商は最初から用意された言葉なので、自分で作る関数の名前には使えない
 
+```
+「a」に「b」を足す              ＃ 「a」が書き換わる
+「a」に「b」を足して２をかけて表示  ＃ （a＋b）×２ を表示する。「a」も「b」も書き換わらない
+```
+
+- 「足して」「かけて」のような「〜して」の形は、計算した答えを次の言葉に渡すだけで、変数は書き換えない。変数が書き換わるのは、行が「足す」「かける」などの形で終わったときだけ
+- 渡した答えは、次の言葉でまだ書かれていない場所（空いている場所）に入る。空いている場所が二つ以上あるときは、どこに入るか二通りに取れるのでエラーにする
+
 ### 入力と配列
 
 ```
@@ -348,7 +356,6 @@ Kotobuna では、次のお約束を守って使ってもらいます。
 ## まだ決まっていないこと
 
 - 固定ファイルと記録の形式
-- 言葉で書く計算で、答えを次に渡す形（「足して」など）の細かい決まり
 - 文字列の型（第二版）
 
 ## 開発体制
@@ -431,7 +438,7 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 - **Strings**: version 1 supports only string literals; version 2 adds a string type whose length is always counted in characters.
 - **Variables**: declared as 「型の「名前」は値」 (e.g. 整数の「個数」は３) and reassigned with 「「名前」を値にする」. A variable must always be given an initial value.
 - **Printing**: 表示 prints a value followed by a newline.
-- **Arithmetic**: ＋, －, ×, ÷ and ％ (remainder) follow the order of school arithmetic, with parentheses first. Arithmetic can also be written in words, and many phrasings are accepted: 「A に B を足す／加える」, 「A から B を引く」, 「A に B をかける」, 「A を B で割る」, 「A を B 増やす／減らす」, 「A を B で割った余り」, 「A と B の和／積」 and 「A を B で割った商」, in kanji or hiragana and in any order. Phrasings that can be read two ways, such as using 「A と B を足す」 to update a variable, are rejected with a suggestion. A line with only a symbolic expression is an error; symbols never update a variable. Integer arithmetic stays within integers: division truncates toward zero and the remainder follows C (－７÷２ is -3 and －７％２ is -1). Division by zero and overflow stop the program with a Japanese error.
+- **Arithmetic**: ＋, －, ×, ÷ and ％ (remainder) follow the order of school arithmetic, with parentheses first. Arithmetic can also be written in words, and many phrasings are accepted: 「A に B を足す／加える」, 「A から B を引く」, 「A に B をかける」, 「A を B で割る」, 「A を B 増やす／減らす」, 「A を B で割った余り」, 「A と B の和／積」 and 「A を B で割った商」, in kanji or hiragana and in any order. Phrasings that can be read two ways, such as using 「A と B を足す」 to update a variable, are rejected with a suggestion. A line with only a symbolic expression is an error; symbols never update a variable. The て-form (「足して」) only passes its result on, into the one place the next word has left empty (more than one empty place is an error); only a line ending in the plain form updates a variable. Integer arithmetic stays within integers: division truncates toward zero and the remainder follows C (－７÷２ is -3 and －７％２ is -1). Division by zero and overflow stop the program with a Japanese error.
 - **Mutation vs. expression**: a line ending in the plain form of a verb (「「合計」に２をかける」) updates the variable; the て-form (「かけて」) passes the result on.
 - **Input and arrays**: using 入力 as a value reads one item from standard input, parsed according to the variable's type. 「２０００００個の整数の「A」」 declares a fixed-length array, and 「「A」の１番目」 accesses an element. Indexing starts at **1**, matching Japanese 「１番目」; out-of-range access stops with a Japanese error, and the compiler always tells AI that Kotobuna's n-th element is C's [n-1].
 - **Loops**: 「５回繰り返す」 (fixed count), 「整数の「i」を１から「N」まで繰り返す」 (for), 「〜の間」 (while), and 抜ける (break).
@@ -491,7 +498,6 @@ Solving competitive-programming-style problems that use only standard input and 
 ## Open questions
 
 - The formats of the fixed file and the record
-- The details of passing on a result in word arithmetic (「足して」 and so on)
 - A string type (version 2)
 
 ## How Kotobuna itself is built
