@@ -29,6 +29,7 @@ const YENS = new Set(["\uffe5", "\u00a5", "\\"]);
 
 const WORD_CHAR = /[\p{Script=Han}\p{Script=Katakana}ー]/u;
 const HIRAGANA = /\p{Script=Hiragana}/u;
+const KATAKANA_OR_BAR = /[\p{Script=Katakana}ー]/u;
 const HIRAGANA_START = /^\p{Script=Hiragana}/u;
 const DIGIT = /[0-9]/;
 const SPACE = /^\s$/u;
@@ -362,6 +363,13 @@ function readTokens(items: Item[], line: number): Token[] {
       continue;
     }
 
+    // 長音記号「ー」は、カタカナのすぐあと以外ではマイナス（全角モードで「-」キーを押すと出るため）
+    if (item.char === "ー") {
+      tokens.push({ kind: "symbol", text: "-", surface: item.original, pos });
+      i++;
+      continue;
+    }
+
     if (WORD_CHAR.test(item.char)) {
       const counter = followsCount(tokens) ? longestMatch(items, i, COUNTERS) : null;
       if (counter !== null) {
@@ -369,7 +377,7 @@ function readTokens(items: Item[], line: number): Token[] {
         i += Array.from(counter).length;
         continue;
       }
-      const run = takeWhile(items, i, WORD_CHAR);
+      const run = takeWord(items, i);
       const okurigana = matchOkurigana(items, i, run);
       const surface = okurigana ?? run;
       if (okurigana === null) {
@@ -433,6 +441,22 @@ function followsCount(tokens: Token[]): boolean {
 
 function isEndMark(char: string): boolean {
   return SPACE.test(char) || char === "、" || char === "。";
+}
+
+// 漢字・カタカナの塊。「ー」は、カタカナ（か「ー」）のすぐあとのときだけ塊に入れる
+function takeWord(items: Item[], start: number): string {
+  let text = "";
+  for (let i = start; i < items.length; i++) {
+    const item = items[i];
+    if (item.kind !== "char" || !WORD_CHAR.test(item.char)) {
+      break;
+    }
+    if (item.char === "ー" && !KATAKANA_OR_BAR.test(text.at(-1) ?? "")) {
+      break;
+    }
+    text += item.char;
+  }
+  return text;
 }
 
 // start から、pattern に合う文字が続くところまでをつなげて返す
