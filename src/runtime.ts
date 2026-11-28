@@ -154,8 +154,14 @@ static _Noreturn void kb_index_error(int64_t index, int32_t length, const char *
 }`,
 );
 
-for (const t of INT_TYPES) {
-  const { c } = INT_INFO[t];
+// 配列は、要素の型ごとに同じ書き方で作る
+const ARRAY_ELEMENTS: [string, string][] = [
+  ["int32", "int32_t"],
+  ["int64", "int64_t"],
+  ["float64", "double"],
+];
+
+for (const [t, c] of ARRAY_ELEMENTS) {
   define(
     `kb_array_${t}`,
     ["kb_runtime_error", "kb_check_length"],
@@ -194,6 +200,83 @@ static ${c} *kb_at_${t}(kb_array_${t} array, int64_t index, const char *name, in
 }`,
   );
 }
+
+// 小数を、元の値に戻せるいちばん短い形にする（Python の表示と同じ考え方）
+// 3.0 は「3.0」、とても大きい数と小さい数は指数の形（1e+20、1.5e-07）にする
+define(
+  "kb_format_float64",
+  [],
+  `static void kb_format_float64(double x, char *out, size_t size)
+{
+    if (x == 0) {
+        snprintf(out, size, "%s", signbit(x) ? "-0.0" : "0.0");
+        return;
+    }
+    /* 桁数を増やしながら、元の値に戻る最初の形を探す */
+    char scientific[40];
+    for (int precision = 1; precision <= 17; precision++) {
+        snprintf(scientific, sizeof scientific, "%.*e", precision - 1, x);
+        if (strtod(scientific, NULL) == x) {
+            break;
+        }
+    }
+    /* scientific は「-1.2345e+05」の形。数字の並びと、10 の何乗かに分ける */
+    const char *p = scientific;
+    bool negative = *p == '-';
+    if (negative) {
+        p++;
+    }
+    char digits[32] = { 0 };
+    size_t count = 0;
+    for (; *p != 'e'; p++) {
+        if (*p != '.') {
+            digits[count] = *p;
+            count++;
+        }
+    }
+    int exponent = atoi(p + 1);
+
+    char result[64];
+    size_t n = 0;
+    if (negative) {
+        result[n++] = '-';
+    }
+    if (exponent < -4 || exponent >= 16) {
+        result[n++] = digits[0];
+        if (count > 1) {
+            result[n++] = '.';
+            for (size_t i = 1; i < count; i++) {
+                result[n++] = digits[i];
+            }
+        }
+        snprintf(result + n, sizeof result - n, "e%c%02d", exponent < 0 ? '-' : '+', exponent < 0 ? -exponent : exponent);
+    } else if (exponent >= 0) {
+        for (int i = 0; i <= exponent; i++) {
+            result[n++] = (size_t)i < count ? digits[i] : '0';
+        }
+        result[n++] = '.';
+        if ((size_t)exponent + 1 < count) {
+            for (size_t i = (size_t)exponent + 1; i < count; i++) {
+                result[n++] = digits[i];
+            }
+        } else {
+            result[n++] = '0';
+        }
+        result[n] = '\\0';
+    } else {
+        result[n++] = '0';
+        result[n++] = '.';
+        for (int i = 0; i < -exponent - 1; i++) {
+            result[n++] = '0';
+        }
+        for (size_t i = 0; i < count; i++) {
+            result[n++] = digits[i];
+        }
+        result[n] = '\\0';
+    }
+    snprintf(out, size, "%s", result);
+}`,
+);
 
 define(
   "kb_read_word",
@@ -362,6 +445,74 @@ static void kb_fill_input_${t}(kb_array_${t} array, int line, int column)
 }
 
 define(
+  "kb_input_float64",
+  ["kb_read_word", "kb_input_error"],
+  `/* 「-1.5」「3」「1e-5」の形か。「.5」「5.」や inf、nan は読まない */
+static bool kb_is_decimal(const char *p)
+{
+    if (*p == '+' || *p == '-') {
+        p++;
+    }
+    if (*p < '0' || *p > '9') {
+        return false;
+    }
+    while (*p >= '0' && *p <= '9') {
+        p++;
+    }
+    if (*p == '.') {
+        p++;
+        if (*p < '0' || *p > '9') {
+            return false;
+        }
+        while (*p >= '0' && *p <= '9') {
+            p++;
+        }
+    }
+    if (*p == 'e' || *p == 'E') {
+        p++;
+        if (*p == '+' || *p == '-') {
+            p++;
+        }
+        if (*p < '0' || *p > '9') {
+            return false;
+        }
+        while (*p >= '0' && *p <= '9') {
+            p++;
+        }
+    }
+    return *p == '\\0';
+}
+
+static double kb_input_float64(int line, int column)
+{
+    kb_word word;
+    if (!kb_read_word(&word)) {
+        kb_runtime_error(line, column, "入力がもうありません");
+    }
+    if (word.too_long || !kb_is_decimal(word.ascii)) {
+        kb_input_error(line, column, &word, "は小数として読めません");
+    }
+    double value = strtod(word.ascii, NULL);
+    if (!isfinite(value)) {
+        kb_input_error(line, column, &word, "は大きすぎて小数に入りません");
+    }
+    return value;
+}`,
+);
+
+define(
+  "kb_fill_input_float64",
+  ["kb_array_float64", "kb_input_float64"],
+  `/* 「「N」個の小数の「A」は入力」。入力から一つずつ、個数分読む */
+static void kb_fill_input_float64(kb_array_float64 array, int line, int column)
+{
+    for (int32_t i = 0; i < array.length; i++) {
+        array.items[i] = kb_input_float64(line, column);
+    }
+}`,
+);
+
+define(
   "kb_print_string",
   [],
   `static void kb_print_string(const char *s)
@@ -382,6 +533,18 @@ for (const t of INT_TYPES) {
 }`,
   );
 }
+
+define(
+  "kb_print_float64",
+  ["kb_format_float64"],
+  `static void kb_print_float64(double x)
+{
+    char text[64];
+    kb_format_float64(x, text, sizeof text);
+    fputs(text, stdout);
+    putchar('\\n');
+}`,
+);
 
 // 計算。あふれたときと 0 で割ったときは止める
 for (const t of INT_TYPES) {
@@ -443,6 +606,70 @@ for (const t of INT_TYPES) {
   );
 }
 
+// 小数の計算。答えが大きすぎて inf になったら止める（もとの値は inf や nan にならないので、nan にはならない）
+define(
+  "kb_check_float64",
+  ["kb_runtime_error"],
+  `static double kb_check_float64(double result, int line, int column)
+{
+    if (!isfinite(result)) {
+        kb_runtime_error(line, column, result > 0 ? "計算の答えが大きすぎて、小数に入りません" : "計算の答えが小さすぎて、小数に入りません");
+    }
+    return result;
+}`,
+);
+
+for (const [name, op] of [
+  ["add", "+"],
+  ["sub", "-"],
+  ["mul", "*"],
+]) {
+  define(
+    `kb_${name}_float64`,
+    ["kb_check_float64"],
+    `static double kb_${name}_float64(double a, double b, int line, int column)
+{
+    return kb_check_float64(a ${op} b, line, column);
+}`,
+  );
+}
+
+define(
+  "kb_div_float64",
+  ["kb_runtime_error", "kb_check_float64"],
+  `static double kb_div_float64(double a, double b, int line, int column)
+{
+    if (b == 0) {
+        kb_runtime_error(line, column, "0 で割ろうとしました");
+    }
+    return kb_check_float64(a / b, line, column);
+}`,
+);
+
+define(
+  "kb_mod_float64",
+  ["kb_runtime_error"],
+  `/* 答えの符号は、割られる数に合わせる（C の fmod と同じ） */
+static double kb_mod_float64(double a, double b, int line, int column)
+{
+    if (b == 0) {
+        kb_runtime_error(line, column, "0 で割ろうとしました");
+    }
+    return fmod(a, b);
+}`,
+);
+
+define(
+  "kb_neg_float64",
+  [],
+  `static double kb_neg_float64(double a, int line, int column)
+{
+    (void)line;
+    (void)column;
+    return -a;
+}`,
+);
+
 // 型の変換。入りきらなければ止める
 define(
   "kb_int64_to_int32",
@@ -458,3 +685,29 @@ define(
     return (int32_t)value;
 }`,
 );
+
+// 小数を整数に変換するときは、0 に近いほうへ切り捨てる（C の (int32_t)x と同じ）
+// この範囲の小数なら、切り捨てたあとに入りきる
+const FLOAT_RANGES: Record<IntType, string> = {
+  int32: "value > -2147483649.0 && value < 2147483648.0",
+  int64: "value >= -9223372036854775808.0 && value < 9223372036854775808.0",
+};
+
+for (const t of INT_TYPES) {
+  const { c, label } = INT_INFO[t];
+  define(
+    `kb_float64_to_${t}`,
+    ["kb_runtime_error", "kb_format_float64"],
+    `static ${c} kb_float64_to_${t}(double value, int line, int column)
+{
+    if (!(${FLOAT_RANGES[t]})) {
+        char text[64];
+        char message[256];
+        kb_format_float64(value, text, sizeof text);
+        snprintf(message, sizeof message, "変換した答え（%s）が%sすぎて、${label}に入りません", text, value > 0 ? "大き" : "小さ");
+        kb_runtime_error(line, column, message);
+    }
+    return (${c})value;
+}`,
+  );
+}

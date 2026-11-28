@@ -1048,6 +1048,9 @@ class LineParser {
       case "string":
         return { kind: "string", value: token.text, pos: token.pos };
       case "number":
+        if (token.text.includes(".")) {
+          return { kind: "decimal", text: token.text, value: Number(token.text), pos: token.pos };
+        }
         return { kind: "number", text: token.text, value: BigInt(token.text), pos: token.pos };
       case "name":
         return this.parseIndexes({ kind: "name", name: token.text, pos: token.pos });

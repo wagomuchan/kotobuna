@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { compile } from "../src/compile.ts";
 
 const GCC_FLAGS = ["-std=c11", "-Wall", "-Wextra", "-pedantic", "-Werror", "-O2"];
+const GCC_LIBS = ["-lm"]; // 小数の余りで fmod を使う
 const TIMEOUT_MS = 5000;
 
 const testsDir = import.meta.dirname;
@@ -50,7 +51,7 @@ function build(kind: "ok" | "err", name: string): Built {
   const cFile = join(workDir, `${kind}-${name}.c`);
   const exe = join(workDir, `${kind}-${name}`);
   writeFileSync(cFile, result.c);
-  const gcc = spawnSync("gcc", [...GCC_FLAGS, cFile, "-o", exe], { encoding: "utf8" });
+  const gcc = spawnSync("gcc", [...GCC_FLAGS, cFile, "-o", exe, ...GCC_LIBS], { encoding: "utf8" });
   if (gcc.status !== 0) {
     return { ok: false, gccError: gcc.stderr };
   }

@@ -21,7 +21,8 @@ import { KotobunaError, type KotobunaWarning, type Position } from "./error.ts";
 
 // 一つの値の型
 export type IntType = "int32" | "int64";
-export type ScalarType = "string" | IntType | "bool";
+export type NumericType = IntType | "float64"; // 計算に使える型
+export type ScalarType = "string" | NumericType | "bool";
 
 // 配列の型
 export interface ArrayType {
@@ -62,13 +63,14 @@ export interface TypedFunction {
 export type TypedExpr =
   | { kind: "string"; type: "string"; value: string }
   | { kind: "int"; type: IntType; value: bigint }
+  | { kind: "float"; type: "float64"; value: number; text: string }
   | { kind: "variable"; type: Type; variable: Variable }
   | { kind: "index"; type: ScalarType; variable: Variable; index: TypedExpr; pos: Position }
   | { kind: "length"; type: "int32"; variable: Variable }
   | { kind: "call"; type: ScalarType; call: TypedCall }
   | { kind: "convert"; type: ScalarType; value: TypedExpr; pos: Position }
-  | { kind: "binary"; type: IntType; op: BinaryOperator; left: TypedExpr; right: TypedExpr; pos: Position }
-  | { kind: "negate"; type: IntType; operand: TypedExpr; pos: Position }
+  | { kind: "binary"; type: NumericType; op: BinaryOperator; left: TypedExpr; right: TypedExpr; pos: Position }
+  | { kind: "negate"; type: NumericType; operand: TypedExpr; pos: Position }
   | { kind: "input"; type: ScalarType; pos: Position }
   | { kind: "compare"; type: "bool"; op: CompareOperator; left: TypedExpr; right: TypedExpr }
   | { kind: "logic"; type: "bool"; op: LogicOperator; left: TypedExpr; right: TypedExpr };
@@ -118,6 +120,7 @@ const SCALAR_LABELS: Record<ScalarType, string> = {
   string: "文字列",
   int32: "整数",
   int64: "64ビット整数",
+  float64: "小数",
   bool: "真偽",
 };
 
@@ -141,8 +144,15 @@ function isInt(type: Type): type is IntType {
   return type === "int32" || type === "int64";
 }
 
-// 混ぜて計算したときの型。どちらかが 64 ビット整数なら 64 ビット整数
-function widerInt(a: IntType, b: IntType): IntType {
+function isNumeric(type: Type): type is NumericType {
+  return isInt(type) || type === "float64";
+}
+
+// 混ぜて計算したときの型。小数があれば小数、64 ビット整数があれば 64 ビット整数
+function widerType(a: NumericType, b: NumericType): NumericType {
+  if (a === "float64" || b === "float64") {
+    return "float64";
+  }
   return a === "int64" || b === "int64" ? "int64" : "int32";
 }
 
@@ -156,6 +166,7 @@ const BUILTIN_NAMES = new Set([
 const DECLARABLE_TYPES = new Map<string, ScalarType>([
   ["整数", "int32"],
   ["64ビット整数", "int64"],
+  ["小数", "float64"],
 ]);
 
 const INT32_MIN = -2147483648n;
@@ -491,7 +502,7 @@ class Checker {
     }
     const target = this.declarableType(typeExpr.typeName, typeExpr.pos);
     const value = this.checkExpr(valueExpr);
-    if (!(isInt(value.type) && isInt(target)) && value.type !== target) {
+    if (!(isNumeric(value.type) && isNumeric(target)) && value.type !== target) {
       throw new KotobunaError(`${typeLabel(value.type)}は${typeLabel(target)}に変換できません`, valueExpr.pos);
     }
     return { kind: "convert", type: target, value, pos };
@@ -516,13 +527,14 @@ class Checker {
       );
     }
     const typed = this.checkExpr(value);
-    if (!assignable(typed.type, info.returnType)) {
+    const label = `「${info.name}」の返す値`;
+    if (!assignable(typed.type, info.returnType) && !(typed.kind === "int" && info.returnType === "float64")) {
       throw new KotobunaError(
         `「${info.name}」は${typeLabel(info.returnType)}を返す関数なので、${typeLabel(typed.type)}は返せません`,
         value.pos,
       );
     }
-    return { kind: "return", value: typed, line: pos.line };
+    return { kind: "return", value: coerce(typed, info.returnType, value, label), line: pos.line };
   }
 
   // 「表示」は「を」の場所を一つ持つ。「〜して」で渡された答えは、そこが空いていれば入る
@@ -608,16 +620,7 @@ class Checker {
     if (allowInput && expr.kind === "input" && typeof type === "string") {
       return { kind: "input", type, pos: expr.pos };
     }
-    const value = this.checkExpr(expr);
-    if (!assignable(value.type, type)) {
-      // 「整数の「x」は３００００００００００」のような、整数に入らない数そのもの
-      if (value.kind === "int" && type === "int32") {
-        const direction = value.value > 0n ? "大き" : "小さ";
-        throw new KotobunaError(`${value.value} は${direction}すぎて整数に入りません`, expr.pos);
-      }
-      throw new KotobunaError(`${name}は${typeLabel(type)}なので、${typeLabel(value.type)}は入れられません`, expr.pos);
-    }
-    return value;
+    return coerce(this.checkExpr(expr), type, expr, name);
   }
 
   private checkExpr(expr: Expr): TypedExpr {
@@ -631,6 +634,8 @@ class Checker {
         return { kind: "string", type: "string", value: expr.value };
       case "number":
         return checkInt(expr.value, expr.text, expr.pos);
+      case "decimal":
+        return { kind: "float", type: "float64", value: expr.value, text: expr.text };
       case "name": {
         const variable = this.lookup(expr.name, expr.pos);
         variable.read = true;
@@ -669,6 +674,9 @@ class Checker {
         if (expr.operand.kind === "number") {
           return checkInt(-expr.operand.value, `-${expr.operand.text}`, expr.pos);
         }
+        if (expr.operand.kind === "decimal") {
+          return { kind: "float", type: "float64", value: -expr.operand.value, text: `-${expr.operand.text}` };
+        }
       {
         const operand = this.checkNumber(expr.operand);
         return { kind: "negate", type: operand.type, operand: operand.value, pos: expr.pos };
@@ -678,7 +686,7 @@ class Checker {
         const right = this.checkNumber(expr.right);
         return {
           kind: "binary",
-          type: widerInt(left.type, right.type),
+          type: widerType(left.type, right.type),
           op: expr.op,
           left: left.value,
           right: right.value,
@@ -722,8 +730,14 @@ class Checker {
     if (typeof left.type !== "string" || typeof right.type !== "string") {
       throw new KotobunaError("配列をまるごと比べる方法は、まだ決まっていません", pos);
     }
-    if (left.type !== right.type && !(isInt(left.type) && isInt(right.type))) {
+    if (left.type !== right.type && !(isNumeric(left.type) && isNumeric(right.type))) {
       throw new KotobunaError(`${typeLabel(left.type)}と${typeLabel(right.type)}は比べられません`, pos);
+    }
+    if ((op === "=" || op === "≠") && (left.type === "float64" || right.type === "float64")) {
+      this.warnings.push({
+        message: `小数を「${op === "=" ? "＝" : "≠"}」で比べると、計算のわずかなずれで等しくならないことがあります`,
+        pos,
+      });
     }
     if (left.type === "string" && op !== "=" && op !== "≠") {
       throw new KotobunaError("文字列は、等しいか等しくないかだけ比べられます", pos);
@@ -748,10 +762,10 @@ class Checker {
     return value;
   }
 
-  // 計算に使う値。今は整数と 64 ビット整数
-  private checkNumber(expr: Expr): { value: TypedExpr; type: IntType } {
+  // 計算に使う値。整数、64 ビット整数、小数
+  private checkNumber(expr: Expr): { value: TypedExpr; type: NumericType } {
     const value = this.checkExpr(expr);
-    if (!isInt(value.type)) {
+    if (!isNumeric(value.type)) {
       throw new KotobunaError(`${typeLabel(value.type)}は計算に使えません`, expr.pos);
     }
     return { value, type: value.type };
@@ -797,6 +811,29 @@ function definitelyReturns(statements: TypedStatement[]): boolean {
     }
     return false;
   });
+}
+
+// value を type の場所に入れる。name はエラーで見せる、入れる先の名前
+// 整数は 64 ビット整数に自動でそろえる。数そのもの（「３」）は小数にもなれるが、
+// 整数で計算した答えは小数に入れない（7÷2 が 3 になるのに気づかないことがあるため）
+function coerce(value: TypedExpr, type: Type, expr: Expr, name: string): TypedExpr {
+  if (assignable(value.type, type)) {
+    return value;
+  }
+  if (value.kind === "int" && type === "float64") {
+    return { kind: "float", type: "float64", value: Number(value.value), text: `${value.value}.0` };
+  }
+  if (value.kind === "int" && type === "int32") {
+    const direction = value.value > 0n ? "大き" : "小さ";
+    throw new KotobunaError(`${value.value} は${direction}すぎて整数に入りません`, expr.pos);
+  }
+  if (type === "float64" && isInt(value.type)) {
+    throw new KotobunaError(
+      `${name}は小数なので、${typeLabel(value.type)}は入れられません（小数で計算したいときは「「a」÷２．０」のように小数を混ぜてください）`,
+      expr.pos,
+    );
+  }
+  throw new KotobunaError(`${name}は${typeLabel(type)}なので、${typeLabel(value.type)}は入れられません`, expr.pos);
 }
 
 // 数そのもの。整数に入れば整数、入らなければ 64 ビット整数にする（整数は 64 ビット整数にもそろえられる）

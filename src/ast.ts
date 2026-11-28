@@ -13,6 +13,14 @@ export interface NumberLiteral {
   pos: Position;
 }
 
+// 「１．５」
+export interface DecimalLiteral {
+  kind: "decimal";
+  text: string; // 半角にそろえた形（「1.5」）
+  value: number;
+  pos: Position;
+}
+
 // 「」で囲んだ名前
 export interface NameRef {
   kind: "name";
@@ -108,6 +116,7 @@ export interface LogicExpr {
 export type Expr =
   | StringLiteral
   | NumberLiteral
+  | DecimalLiteral
   | NameRef
   | BinaryExpr
   | NegateExpr

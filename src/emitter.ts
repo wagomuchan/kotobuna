@@ -22,12 +22,14 @@ const HEADERS = [
   "#include <stdio.h>",
   "#include <stdlib.h>",
   "#include <string.h>",
+  "#include <math.h>",
 ];
 
 const C_TYPES: Record<ScalarType, string> = {
   string: "const char *",
   int32: "int32_t",
   int64: "int64_t",
+  float64: "double",
   bool: "bool",
 };
 
@@ -389,6 +391,8 @@ class Emitter {
         return toCString(expr.value);
       case "int":
         return intLiteral(expr.value, expr.type);
+      case "float":
+        return expr.text;
       case "variable":
         return cName(expr.variable);
       case "index":
@@ -403,10 +407,13 @@ class Emitter {
         return this.emitCall(expr.call);
       case "convert": {
         const value = this.emitExpr(expr.value);
-        if (expr.value.type === "int64" && expr.type === "int32") {
-          return `${this.use("kb_int64_to_int32")}(${value}, ${positionArgs(expr.pos)})`;
+        const from = scalarOf(expr.value.type);
+        // 入りきらないかもしれない変換は、確かめてから変える
+        const checked = typedRuntime(`kb_${from}_to`, expr.type);
+        if (checked !== null) {
+          return `${this.use(checked)}(${value}, ${positionArgs(expr.pos)})`;
         }
-        return expr.value.type === expr.type ? value : `((${C_TYPES[expr.type]})${value})`;
+        return from === expr.type ? value : `((${C_TYPES[expr.type]})${value})`;
       }
       case "binary": {
         const func = this.use(requireRuntime(BINARY_FUNCTIONS[expr.op], expr.type));
@@ -466,7 +473,13 @@ function containsCall(expr: TypedExpr): boolean {
 
 // 計算しても何も起きない（エラーにも表示にもならない）式
 function isPure(expr: TypedExpr): boolean {
-  return expr.kind === "int" || expr.kind === "string" || expr.kind === "variable" || expr.kind === "length";
+  return (
+    expr.kind === "int" ||
+    expr.kind === "float" ||
+    expr.kind === "string" ||
+    expr.kind === "variable" ||
+    expr.kind === "length"
+  );
 }
 
 function sequenced(prefix: string, text: string): string {

@@ -334,7 +334,15 @@ function readTokens(items: Item[], line: number): Token[] {
         i += Array.from(word).length;
         continue;
       }
-      const text = takeWhile(items, i, DIGIT);
+      // 小数は「数字．数字」の形だけ（「．５」や「５．」は読まない）
+      let text = takeWhile(items, i, DIGIT);
+      const point = items.at(i + text.length);
+      if (point?.kind === "char" && point.char === ".") {
+        const fraction = takeWhile(items, i + text.length + 1, DIGIT);
+        if (fraction !== "") {
+          text += "." + fraction;
+        }
+      }
       tokens.push({ kind: "number", text, surface: text, pos });
       i += text.length;
       continue;
