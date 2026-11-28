@@ -66,6 +66,7 @@ export type TypedExpr =
   | { kind: "index"; type: ScalarType; variable: Variable; index: TypedExpr; pos: Position }
   | { kind: "length"; type: "int32"; variable: Variable }
   | { kind: "call"; type: ScalarType; call: TypedCall }
+  | { kind: "convert"; type: ScalarType; value: TypedExpr; pos: Position }
   | { kind: "binary"; type: IntType; op: BinaryOperator; left: TypedExpr; right: TypedExpr; pos: Position }
   | { kind: "negate"; type: IntType; operand: TypedExpr; pos: Position }
   | { kind: "input"; type: ScalarType; pos: Position }
@@ -89,6 +90,7 @@ export type TypedStatement =
   | { kind: "assign"; target: TypedTarget; value: TypedExpr; line: number }
   | { kind: "print"; value: TypedExpr; line: number }
   | { kind: "call"; call: TypedCall; line: number }
+  | { kind: "evaluate"; value: TypedExpr; line: number } // 答えを使わない「変換」
   | { kind: "return"; value: TypedExpr | null; line: number }
   | { kind: "if"; branches: TypedBranch[]; elseBody: TypedStatement[] | null }
   | { kind: "repeat"; count: TypedExpr; body: TypedStatement[]; line: number; pos: Position }
@@ -146,7 +148,7 @@ function widerInt(a: IntType, b: IntType): IntType {
 
 // 最初から用意されている言葉。自分で作る関数の名前には使えない
 const BUILTIN_NAMES = new Set([
-  "表示", "入力", "和", "積", "商", "個数", "サイズ", "結果", "値", "配列", "間", "以上", "以下", "未満",
+  "表示", "入力", "変換", "和", "積", "商", "個数", "サイズ", "結果", "値", "配列", "間", "以上", "以下", "未満",
   "整数", "64ビット整数", "小数", "真偽", "文字",
 ]);
 
@@ -411,6 +413,11 @@ class Checker {
     if (statement.name === "表示") {
       return this.checkPrint(statement);
     }
+    if (statement.name === "変換") {
+      this.warnings.push({ message: "「変換」の答えを使っていません", pos: statement.pos });
+      const value = this.checkConvert(statement.args, statement.piped, statement.pos);
+      return { kind: "evaluate", value, line: statement.pos.line };
+    }
     const call = this.resolveCall(statement.name, statement.args, statement.piped, statement.pos);
     if (call.function.returnType !== null) {
       this.warnings.push({ message: `「${statement.name}」の答えを使っていません`, pos: statement.pos });
@@ -458,6 +465,36 @@ class Checker {
         return { paramIndex, value: this.checkValueFor(param.type, expr, `「${name}」の引数「${param.name}」`, false) };
       }),
     };
+  }
+
+  // 「〜を整数に変換」。「を」が変える値、「に」が変える先の型。「〜して」の答えは「を」に入る
+  private checkConvert(args: Argument[], piped: Expr | null, pos: Position): TypedExpr {
+    let valueExpr: Expr | null = piped;
+    let typeExpr: Expr | null = null;
+    for (const arg of args) {
+      if (arg.particle === "を" && valueExpr === null) {
+        valueExpr = arg.value;
+      } else if (arg.particle === "に" && typeExpr === null) {
+        typeExpr = arg.value;
+      } else {
+        throw new KotobunaError(`「変換」に「${arg.particle}」で渡せるものはありません`, arg.pos);
+      }
+    }
+    if (typeExpr === null) {
+      throw new KotobunaError("「変換」には、何に変換するか（「整数に」など）が必要です", pos);
+    }
+    if (typeExpr.kind !== "typeRef") {
+      throw new KotobunaError("「変換」の「に」には、型の名前を書いてください（例：整数に変換）", typeExpr.pos);
+    }
+    if (valueExpr === null) {
+      throw new KotobunaError("「変換」には、変換する値を「を」で渡してください", pos);
+    }
+    const target = this.declarableType(typeExpr.typeName, typeExpr.pos);
+    const value = this.checkExpr(valueExpr);
+    if (!(isInt(value.type) && isInt(target)) && value.type !== target) {
+      throw new KotobunaError(`${typeLabel(value.type)}は${typeLabel(target)}に変換できません`, valueExpr.pos);
+    }
+    return { kind: "convert", type: target, value, pos };
   }
 
   // 「返す」と「終わる」（value が null）
@@ -601,9 +638,14 @@ class Checker {
       }
       case "index":
         return this.checkIndex(expr);
+      case "typeRef":
+        throw new KotobunaError(`型の名前「${expr.typeName}」は、「〜を${expr.typeName}に変換」のときだけ書けます`, expr.pos);
       case "call": {
         if (expr.name === "表示") {
           throw new KotobunaError("「表示」は値を返さないので、答えとして使えません", expr.pos);
+        }
+        if (expr.name === "変換") {
+          return this.checkConvert(expr.args, expr.piped, expr.pos);
         }
         const call = this.resolveCall(expr.name, expr.args, expr.piped, expr.pos);
         if (call.function.returnType === null) {

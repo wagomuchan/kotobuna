@@ -63,7 +63,8 @@ export function parse(lines: Line[]): Program {
 
 // 関数は定義の前でも呼べるので、先に定義の行だけを読んでおく
 function readSignatures(lines: Line[]): Signatures {
-  const signatures: Signatures = new Map();
+  // 最初から用意された「変換」も、関数と同じ形で呼ぶ（「〜を整数に変換した答え」）
+  const signatures: Signatures = new Map([["変換", new Set(["を", "に"])]]);
   for (const line of lines) {
     if (line.indent === 0 && isFunctionHeader(line)) {
       const header = new LineParser(line.tokens, signatures).parseFunctionHeader();
@@ -1030,6 +1031,10 @@ class LineParser {
   }
 
   private parsePrimary(): Expr {
+    if (this.atTypeRef()) {
+      const typeToken = this.next();
+      return { kind: "typeRef", typeName: typeToken.text, pos: typeToken.pos };
+    }
     const token = this.peek();
     if (token === undefined || !isPrimaryStart(token)) {
       const previous = this.tokens[this.index - 1];
@@ -1127,7 +1132,15 @@ class LineParser {
 
   private atValueStart(): boolean {
     const token = this.peek();
-    return token !== undefined && (isPrimaryStart(token) || isSymbol(token, "-") || this.atNounStart());
+    return (
+      token !== undefined && (isPrimaryStart(token) || isSymbol(token, "-") || this.atNounStart() || this.atTypeRef())
+    );
+  }
+
+  // 「整数に変換」の「整数」
+  private atTypeRef(): boolean {
+    const token = this.peek();
+    return token !== undefined && token.kind === "word" && TYPE_NAMES.has(token.text) && isGrammar(this.tokens.at(this.index + 1), "に");
   }
 
   private matchSymbol(symbols: string[]): Token | null {

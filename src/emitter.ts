@@ -229,6 +229,8 @@ class Emitter {
         return `${this.freeUntil("loop").join("")}continue;`;
       case "call":
         return `${this.emitCall(statement.call)};`;
+      case "evaluate":
+        return `(void)${this.emitExpr(statement.value)};`;
       case "return": {
         const frees = this.freeUntil("func").join("");
         if (statement.value === null) {
@@ -399,6 +401,13 @@ class Emitter {
         return `${this.use(requireRuntime("kb_input", expr.type))}(${positionArgs(expr.pos)})`;
       case "call":
         return this.emitCall(expr.call);
+      case "convert": {
+        const value = this.emitExpr(expr.value);
+        if (expr.value.type === "int64" && expr.type === "int32") {
+          return `${this.use("kb_int64_to_int32")}(${value}, ${positionArgs(expr.pos)})`;
+        }
+        return expr.value.type === expr.type ? value : `((${C_TYPES[expr.type]})${value})`;
+      }
       case "binary": {
         const func = this.use(requireRuntime(BINARY_FUNCTIONS[expr.op], expr.type));
         const { values, prefix } = this.emitOperands([expr.left, expr.right]);
@@ -446,6 +455,8 @@ function containsCall(expr: TypedExpr): boolean {
       return containsCall(expr.left) || containsCall(expr.right);
     case "negate":
       return containsCall(expr.operand);
+    case "convert":
+      return containsCall(expr.value);
     case "index":
       return containsCall(expr.index);
     default:

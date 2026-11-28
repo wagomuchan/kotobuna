@@ -74,6 +74,13 @@ export interface CallExpr {
   pos: Position; // 関数の名前の場所
 }
 
+// 「整数に変換」の「整数」。型の名前を値として書く
+export interface TypeRefExpr {
+  kind: "typeRef";
+  typeName: string;
+  pos: Position;
+}
+
 export type CompareOperator = "=" | "≠" | "<" | ">" | "≤" | "≥";
 
 // 「「a」＞０」「「a」が０より大きい」のような比べる式
@@ -108,6 +115,7 @@ export type Expr =
   | IndexExpr
   | LengthExpr
   | CallExpr
+  | TypeRefExpr
   | CompareExpr
   | LogicExpr;
 
