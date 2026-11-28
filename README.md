@@ -104,6 +104,7 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 | 種類 | 予約語 |
 |---|---|
 | 制御 | もし、なら、違えば、繰り返す、間、抜ける、返す、とは、にする |
+| 計算 | 足す、加える、引く、かける、割る、増やす、減らす、余り（ひらがなで書いた形も含む） |
 | 助数詞 | 個、番目、回 |
 | 型 | 整数、６４ビット整数、小数、真偽、文字 |
 | 値 | 真、偽 |
@@ -177,6 +178,28 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 - 整数の割り算は、小数点以下を切り捨てる。マイナスの数は 0 に近いほうへ切り捨てる（C と同じ。－７÷２ は -3）
 - 余りは ％ で書く。マイナスの数の余りも C と同じ（－７％２ は -1）。「割った答え × 割る数 ＋ 余り ＝ 元の数」がいつも成り立つ
 - 0 で割ったときと、計算の答えが型に入らないとき（あふれ）は、日本語のエラーで止める
+- 記号の計算だけを書いた行（「「a」＋「b」」）はエラーにする。記号の計算では変数は書き換わらない
+
+計算は言葉でも書けます。書く人によって言い方が違うので、できるだけ多くの言い方を受け付けます。ただし、二通りに取れる書き方はエラーにして、はっきりした書き方を案内します。
+
+| 書き方 | 意味 | 行の終わりで使ったとき書き換わるもの |
+|---|---|---|
+| A に B を足す、A に B を加える | A ＋ B | A |
+| A と B を足す | A ＋ B | 書き換えには使えない（A と B のどちらを書き換えるか、二通りに取れる） |
+| A から B を引く | A － B | A |
+| A に B をかける | A × B | A |
+| A と B をかける | A × B | 書き換えには使えない |
+| A を B で割る | A ÷ B | A |
+| A を B 増やす | A ＋ B | A（書き換えだけに使う） |
+| A を B 減らす | A － B | A（書き換えだけに使う） |
+| A を B で割った余り、A を B で割ったときの余り | A ％ B | 値になるだけ |
+| A と B の和 | A ＋ B | 値になるだけ |
+| A と B の積 | A × B | 値になるだけ |
+| A を B で割った商 | A ÷ B | 値になるだけ |
+
+- 順番を入れ替えても同じ意味になる（「B を A に足す」は「A に B を足す」と同じ）
+- 漢字でもひらがなでも書ける（足す／たす、加える／くわえる、引く／ひく、かける／掛ける、割る／わる、余り／あまり、増やす／ふやす、減らす／へらす）
+- 和・積・商は最初から用意された言葉なので、自分で作る関数の名前には使えない
 
 ### 入力と配列
 
@@ -325,7 +348,7 @@ Kotobuna では、次のお約束を守って使ってもらいます。
 ## まだ決まっていないこと
 
 - 固定ファイルと記録の形式
-- 言葉で書く計算の細かい書き方（どの助詞で何を表すかなど）
+- 言葉で書く計算で、答えを次に渡す形（「足して」など）の細かい決まり
 - 文字列の型（第二版）
 
 ## 開発体制
@@ -402,13 +425,13 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 
 - **Input**: Full-width and half-width letters, digits and symbols are treated as the same (Unicode NFKC normalization). This also applies inside variable names, so 「Ｎ」 and 「N」 are the same name (upper and lower case are still distinct). The contents of strings are kept exactly as written. Indentation uses full-width spaces. Variable names are enclosed in 「」. Strings are enclosed in ” (all variants such as ＂, “ and ” are treated as the same; write ￥” for a quote inside a string).
 - **Tokenizing**: Anything in 「」 is a variable name and may contain any characters, including hiragana. A bare run of kanji and katakana is a function name, a type or a reserved word; function names are not enclosed. 個, 番目 and 回 right after a number are counters. Hiragana is split by longest match against particles and reserved words.
-- **Reserved words**: kept to a minimum — control (もし, なら, 違えば, 繰り返す, 間, 抜ける, 返す, とは, にする), counters (個, 番目, 回), types (整数, ６４ビット整数, 小数, 真偽, 文字), values (真, 偽), and AI box words (おまかせ, 例, 時間). Features like 表示 (print) and 入力 (input) are built-in, not reserved words.
+- **Reserved words**: kept to a minimum — control (もし, なら, 違えば, 繰り返す, 間, 抜ける, 返す, とは, にする), arithmetic (足す, 加える, 引く, かける, 割る, 増やす, 減らす, 余り, also in hiragana), counters (個, 番目, 回), types (整数, ６４ビット整数, 小数, 真偽, 文字), values (真, 偽), and AI box words (おまかせ, 例, 時間). Features like 表示 (print), 入力 (input) and 和・積・商 (sum, product, quotient) are built-in, not reserved words.
 - **Comments**: `＃` for a line, and lines of `＃＃＃` to enclose a block. Comments are for humans and are never sent to AI.
 - **Types**: strict and fixed-width — 整数 = `int32_t`, ６４ビット整数 = `int64_t`, 小数 = `double`, 真偽 = `bool`, 文字 = `char32_t` (holds one Japanese character). Unsigned integers are left out of the first version because they invite mistakes.
 - **Strings**: version 1 supports only string literals; version 2 adds a string type whose length is always counted in characters.
 - **Variables**: declared as 「型の「名前」は値」 (e.g. 整数の「個数」は３) and reassigned with 「「名前」を値にする」. A variable must always be given an initial value.
 - **Printing**: 表示 prints a value followed by a newline.
-- **Arithmetic**: ＋, －, ×, ÷ and ％ (remainder) follow the order of school arithmetic, with parentheses first. Arithmetic can also be written in words (足す, 引く, かける, 割る, 割った余り). Integer arithmetic stays within integers: division truncates toward zero and the remainder follows C (－７÷２ is -3 and －７％２ is -1). Division by zero and overflow stop the program with a Japanese error.
+- **Arithmetic**: ＋, －, ×, ÷ and ％ (remainder) follow the order of school arithmetic, with parentheses first. Arithmetic can also be written in words, and many phrasings are accepted: 「A に B を足す／加える」, 「A から B を引く」, 「A に B をかける」, 「A を B で割る」, 「A を B 増やす／減らす」, 「A を B で割った余り」, 「A と B の和／積」 and 「A を B で割った商」, in kanji or hiragana and in any order. Phrasings that can be read two ways, such as using 「A と B を足す」 to update a variable, are rejected with a suggestion. A line with only a symbolic expression is an error; symbols never update a variable. Integer arithmetic stays within integers: division truncates toward zero and the remainder follows C (－７÷２ is -3 and －７％２ is -1). Division by zero and overflow stop the program with a Japanese error.
 - **Mutation vs. expression**: a line ending in the plain form of a verb (「「合計」に２をかける」) updates the variable; the て-form (「かけて」) passes the result on.
 - **Input and arrays**: using 入力 as a value reads one item from standard input, parsed according to the variable's type. 「２０００００個の整数の「A」」 declares a fixed-length array, and 「「A」の１番目」 accesses an element. Indexing starts at **1**, matching Japanese 「１番目」; out-of-range access stops with a Japanese error, and the compiler always tells AI that Kotobuna's n-th element is C's [n-1].
 - **Loops**: 「５回繰り返す」 (fixed count), 「整数の「i」を１から「N」まで繰り返す」 (for), 「〜の間」 (while), and 抜ける (break).
@@ -468,7 +491,7 @@ Solving competitive-programming-style problems that use only standard input and 
 ## Open questions
 
 - The formats of the fixed file and the record
-- The details of writing arithmetic in words (which particle means what)
+- The details of passing on a result in word arithmetic (「足して」 and so on)
 - A string type (version 2)
 
 ## How Kotobuna itself is built
