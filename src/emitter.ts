@@ -1,4 +1,4 @@
-import type { BinaryOperator } from "./ast.ts";
+import type { BinaryOperator, CompareOperator, LogicOperator } from "./ast.ts";
 import type { Type, TypedExpr, TypedProgram, TypedStatement, Variable } from "./checker.ts";
 import type { Position } from "./error.ts";
 
@@ -281,18 +281,21 @@ static bool kb_read_word(kb_word *word)
 const C_TYPES: Record<Type, string> = {
   string: "const char *",
   int32: "int32_t",
+  bool: "bool",
 };
 
-// 「表示」で使う関数。型ごとに違う
-const PRINTERS: Record<Type, RuntimeName> = {
+// 「表示」で使う関数。型ごとに違う（null の型は、型チェックで表示できないことにしてある）
+const PRINTERS: Record<Type, RuntimeName | null> = {
   string: "kb_print_string",
   int32: "kb_print_int32",
+  bool: null,
 };
 
 // 「入力」で使う関数。型ごとに違う
 const INPUT_FUNCTIONS: Record<Type, RuntimeName | null> = {
   string: null,
   int32: "kb_input_int32",
+  bool: null,
 };
 
 const BINARY_FUNCTIONS: Record<BinaryOperator, RuntimeName> = {
@@ -303,6 +306,25 @@ const BINARY_FUNCTIONS: Record<BinaryOperator, RuntimeName> = {
   "%": "kb_mod_int32",
 };
 
+const COMPARE_OPERATORS: Record<CompareOperator, string> = {
+  "=": "==",
+  "≠": "!=",
+  "<": "<",
+  ">": ">",
+  "≤": "<=",
+  "≥": ">=",
+};
+
+// C の && と || も、左で答えが決まったら右を調べない
+const LOGIC_OPERATORS: Record<LogicOperator, string> = {
+  かつ: "&&",
+  または: "||",
+};
+
+const INDENT = "    ";
+
+type IfStatement = Extract<TypedStatement, { kind: "if" }>;
+
 class Emitter {
   private readonly fileName: string;
   private readonly used = new Set<RuntimeName>();
@@ -312,12 +334,7 @@ class Emitter {
   }
 
   emitProgram(program: TypedProgram): string {
-    const body: string[] = [];
-    for (const statement of program.statements) {
-      // gcc のエラーが .kb ファイルの行を指すようにする
-      body.push(`#line ${statement.line} ${toCString(this.fileName)}`);
-      body.push(`    ${this.emitStatement(statement)}`);
-    }
+    const body = this.emitBlock(program.statements, 1);
 
     const parts: string[] = [HEADERS.join("\n") + "\n\n"];
     if (this.used.has("kb_runtime_error")) {
@@ -328,7 +345,7 @@ class Emitter {
         parts.push(RUNTIME[name].code + "\n\n");
       }
     }
-    parts.push("int main(void)\n{\n", ...body.map((line) => line + "\n"), "    return 0;\n}\n");
+    parts.push("int main(void)\n{\n", ...body.map((line) => line + "\n"), `${INDENT}return 0;\n}\n`);
     return parts.join("");
   }
 
@@ -340,7 +357,24 @@ class Emitter {
     return name;
   }
 
-  private emitStatement(statement: TypedStatement): string {
+  // 文を C の行にする。depth は字下げの深さ
+  private emitBlock(statements: TypedStatement[], depth: number): string[] {
+    return statements.flatMap((statement) => this.emitStatement(statement, depth));
+  }
+
+  // gcc のエラーが .kb ファイルの行を指すようにする
+  private lineDirective(line: number): string {
+    return `#line ${line} ${toCString(this.fileName)}`;
+  }
+
+  private emitStatement(statement: TypedStatement, depth: number): string[] {
+    if (statement.kind === "if") {
+      return this.emitIf(statement, depth);
+    }
+    return [this.lineDirective(statement.line), INDENT.repeat(depth) + this.emitSimple(statement)];
+  }
+
+  private emitSimple(statement: Exclude<TypedStatement, IfStatement>): string {
     switch (statement.kind) {
       case "declare": {
         const name = cName(statement.variable);
@@ -349,9 +383,38 @@ class Emitter {
       }
       case "assign":
         return `${cName(statement.variable)} = ${this.emitExpr(statement.value)};`;
-      case "print":
-        return `${this.use(PRINTERS[statement.value.type])}(${this.emitExpr(statement.value)});`;
+      case "print": {
+        const printer = PRINTERS[statement.value.type];
+        if (printer === null) {
+          throw new Error(`${statement.value.type} は表示できないはず`);
+        }
+        return `${this.use(printer)}(${this.emitExpr(statement.value)});`;
+      }
     }
+  }
+
+  private emitIf(statement: IfStatement, depth: number): string[] {
+    const pad = INDENT.repeat(depth);
+    const lines: string[] = [];
+    statement.branches.forEach((branch, i) => {
+      if (i > 0) {
+        lines.push(`${pad}}`);
+      }
+      lines.push(this.lineDirective(branch.line));
+      lines.push(`${pad}${i === 0 ? "if" : "else if"} ${this.emitCondition(branch.condition)} {`);
+      lines.push(...this.emitBlock(branch.body, depth + 1));
+    });
+    if (statement.elseBody !== null) {
+      lines.push(`${pad}} else {`, ...this.emitBlock(statement.elseBody, depth + 1));
+    }
+    lines.push(`${pad}}`);
+    return lines;
+  }
+
+  // 比べる式はかっこつきで出すので、そのまま if (...) に使える
+  private emitCondition(expr: TypedExpr): string {
+    const text = this.emitExpr(expr);
+    return expr.kind === "compare" || expr.kind === "logic" ? text : `(${text})`;
   }
 
   private emitExpr(expr: TypedExpr): string {
@@ -375,6 +438,17 @@ class Emitter {
         const func = this.use(BINARY_FUNCTIONS[expr.op]);
         return `${func}(${this.emitExpr(expr.left)}, ${this.emitExpr(expr.right)}, ${positionArgs(expr.pos)})`;
       }
+      case "compare": {
+        const op = COMPARE_OPERATORS[expr.op];
+        const left = this.emitExpr(expr.left);
+        const right = this.emitExpr(expr.right);
+        if (expr.left.type === "string") {
+          return `(strcmp(${left}, ${right}) ${op} 0)`;
+        }
+        return `(${left} ${op} ${right})`;
+      }
+      case "logic":
+        return `(${this.emitExpr(expr.left)} ${LOGIC_OPERATORS[expr.op]} ${this.emitExpr(expr.right)})`;
     }
   }
 }

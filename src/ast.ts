@@ -47,7 +47,39 @@ export interface InputExpr {
   pos: Position;
 }
 
-export type Expr = StringLiteral | NumberLiteral | NameRef | BinaryExpr | NegateExpr | InputExpr;
+export type CompareOperator = "=" | "≠" | "<" | ">" | "≤" | "≥";
+
+// 「「a」＞０」「「a」が０より大きい」のような比べる式
+export interface CompareExpr {
+  kind: "compare";
+  op: CompareOperator;
+  left: Expr;
+  right: Expr;
+  pos: Position;
+  opPos: Position; // 記号か、比べる言葉の場所
+}
+
+export type LogicOperator = "かつ" | "または";
+
+// 条件を「かつ」「または」でつないだもの
+export interface LogicExpr {
+  kind: "logic";
+  op: LogicOperator;
+  left: Expr;
+  right: Expr;
+  pos: Position;
+  opPos: Position;
+}
+
+export type Expr =
+  | StringLiteral
+  | NumberLiteral
+  | NameRef
+  | BinaryExpr
+  | NegateExpr
+  | InputExpr
+  | CompareExpr
+  | LogicExpr;
 
 // 「”こんにちは”を」のように、助詞をつけて渡す値
 export interface Argument {
@@ -83,7 +115,21 @@ export interface AssignStatement {
   value: Expr;
 }
 
-export type Statement = CallStatement | DeclareStatement | AssignStatement;
+// 「もし〜なら」「違えばもし〜なら」の一つ一つ
+export interface IfBranch {
+  condition: Expr;
+  body: Statement[];
+  pos: Position; // 「もし」の場所
+}
+
+// 「もし〜なら」から「違えば」まで
+export interface IfStatement {
+  kind: "if";
+  branches: IfBranch[];
+  elseBody: Statement[] | null;
+}
+
+export type Statement = CallStatement | DeclareStatement | AssignStatement | IfStatement;
 
 export interface Program {
   statements: Statement[];

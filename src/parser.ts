@@ -3,138 +3,125 @@ import type {
   AssignStatement,
   BinaryExpr,
   BinaryOperator,
+  CompareExpr,
+  CompareOperator,
   DeclareStatement,
   Expr,
+  IfBranch,
+  IfStatement,
+  LogicOperator,
   Program,
   Statement,
 } from "./ast.ts";
-import { KotobunaError } from "./error.ts";
+import { KotobunaError, type Position } from "./error.ts";
 import type { Line, Token } from "./lexer.ts";
+import {
+  CALC_VERBS,
+  COMPARE_WORDS,
+  PRODUCT,
+  QUOTIENT,
+  REMAINDER,
+  SUM,
+  TE_FORMS,
+  type CalcNoun,
+  type CalcPattern,
+  type CalcVerb,
+  type CompareWord,
+} from "./words.ts";
 
 const TYPE_NAMES = new Set(["整数", "64ビット整数", "小数", "真偽", "文字"]);
-const PARTICLES = new Set(["を", "に", "と", "から", "で", "の"]);
-
-// 言葉で書く計算。left と right は、計算の左と右になる値の助詞（"" は助詞なし）
-interface CalcPattern {
-  left: string;
-  right: string;
-  rewrites: boolean; // 行の終わりで使ったとき、left の変数を書き換えるか
-}
-
-interface CalcVerb {
-  op: BinaryOperator;
-  name: string; // エラーで見せる形
-  example: string;
-  patterns: CalcPattern[];
-}
-
-const CALC_VERBS = new Map<string, CalcVerb>([
-  [
-    "たす",
-    {
-      op: "+",
-      name: "足す",
-      example: "「合計」に５を足す",
-      patterns: [
-        { left: "に", right: "を", rewrites: true },
-        { left: "と", right: "を", rewrites: false },
-      ],
-    },
-  ],
-  [
-    "くわえる",
-    {
-      op: "+",
-      name: "加える",
-      example: "「合計」に５を加える",
-      patterns: [{ left: "に", right: "を", rewrites: true }],
-    },
-  ],
-  [
-    "ひく",
-    {
-      op: "-",
-      name: "引く",
-      example: "「合計」から５を引く",
-      patterns: [{ left: "から", right: "を", rewrites: true }],
-    },
-  ],
-  [
-    "かける",
-    {
-      op: "×",
-      name: "かける",
-      example: "「合計」に２をかける",
-      patterns: [
-        { left: "に", right: "を", rewrites: true },
-        { left: "と", right: "を", rewrites: false },
-      ],
-    },
-  ],
-  [
-    "わる",
-    {
-      op: "÷",
-      name: "割る",
-      example: "「合計」を２で割る",
-      patterns: [{ left: "を", right: "で", rewrites: true }],
-    },
-  ],
-  [
-    "ふやす",
-    {
-      op: "+",
-      name: "増やす",
-      example: "「回数」を１増やす",
-      patterns: [{ left: "を", right: "", rewrites: true }],
-    },
-  ],
-  [
-    "へらす",
-    {
-      op: "-",
-      name: "減らす",
-      example: "「残り」を１減らす",
-      patterns: [{ left: "を", right: "", rewrites: true }],
-    },
-  ],
-]);
-
-// 「〜して」の形と、元の形
-const TE_FORMS = new Map([
-  ["たして", "たす"],
-  ["くわえて", "くわえる"],
-  ["ひいて", "ひく"],
-  ["かけて", "かける"],
-  ["わって", "わる"],
-]);
-
-// 「割った余り」「和」のような、値になる言葉
-interface CalcNoun {
-  op: BinaryOperator;
-  name: string;
-  example: string;
-  left: string;
-  right: string;
-}
-
-const REMAINDER: CalcNoun = { op: "%", name: "割った余り", example: "「N」を１０で割った余り", left: "を", right: "で" };
-const QUOTIENT: CalcNoun = { op: "÷", name: "割った商", example: "「N」を１０で割った商", left: "を", right: "で" };
-const SUM: CalcNoun = { op: "+", name: "和", example: "「a」と「b」の和", left: "と", right: "の" };
-const PRODUCT: CalcNoun = { op: "×", name: "積", example: "「a」と「b」の積", left: "と", right: "の" };
+const PARTICLES = new Set(["を", "に", "と", "から", "で", "の", "が", "より"]);
+const COMPARE_SYMBOLS = new Set<string>(["=", "≠", "<", ">", "≤", "≥"]);
 
 const AMBIGUOUS_ORDER =
   "記号の計算と言葉の計算のどちらを先にするか、二通りに取れます。先に計算したいほうを（）で囲んでください";
+const AMBIGUOUS_LOGIC =
+  "「かつ」と「または」のどちらを先にまとめるか、二通りに取れます。先にまとめたいほうを（）で囲んでください";
 
 export function parse(lines: Line[]): Program {
-  const statements: Statement[] = [];
-  for (const line of lines) {
-    if (line.indent > 0) {
-      throw new KotobunaError("ここで字下げはできません", { line: line.lineNumber, column: 1 });
-    }
-    statements.push(new LineParser(line.tokens).parseStatement());
+  return { statements: new BlockReader(lines).parseBlock(0) };
+}
+
+// 字下げを見て、行をまとまりに分けて読む
+class BlockReader {
+  private readonly lines: Line[];
+  private index = 0;
+
+  constructor(lines: Line[]) {
+    this.lines = lines;
   }
-  return { statements };
+
+  parseBlock(indent: number): Statement[] {
+    const statements: Statement[] = [];
+    while (this.index < this.lines.length) {
+      const line = this.lines[this.index];
+      if (line.indent < indent) {
+        break;
+      }
+      if (line.indent > indent) {
+        throw new KotobunaError("ここで字下げはできません", { line: line.lineNumber, column: 1 });
+      }
+      statements.push(this.parseStatement(line, indent));
+    }
+    return statements;
+  }
+
+  private parseStatement(line: Line, indent: number): Statement {
+    const first = line.tokens[0];
+    if (isGrammar(first, "もし")) {
+      return this.parseIf(line, indent);
+    }
+    if (isGrammar(first, "ちがえば")) {
+      throw new KotobunaError(`「${first.surface}」の前に、同じ深さの「もし」がありません`, first.pos);
+    }
+    this.index++;
+    return new LineParser(line.tokens).parseStatement();
+  }
+
+  // もし〜なら／違えばもし〜なら／違えば
+  private parseIf(line: Line, indent: number): IfStatement {
+    const branches: IfBranch[] = [this.parseBranch(line, 1, indent)];
+    let elseBody: Statement[] | null = null;
+
+    while (this.index < this.lines.length) {
+      const next = this.lines[this.index];
+      const head = next.tokens[0];
+      if (next.indent !== indent || !isGrammar(head, "ちがえば")) {
+        break;
+      }
+      const second = next.tokens.at(1);
+      if (second === undefined) {
+        this.index++;
+        elseBody = this.parseBody(indent, head);
+        break;
+      }
+      if (!isGrammar(second, "もし")) {
+        throw new KotobunaError(
+          `「${head.surface}」のあとには「もし」しか書けません。中身は次の行に、字下げして書いてください`,
+          second.pos,
+        );
+      }
+      branches.push(this.parseBranch(next, 2, indent));
+    }
+    return { kind: "if", branches, elseBody };
+  }
+
+  // start は条件が始まるトークンの位置。その前のトークンが「もし」
+  private parseBranch(line: Line, start: number, indent: number): IfBranch {
+    const head = line.tokens[start - 1];
+    const condition = new LineParser(line.tokens, start).parseIfCondition(head);
+    this.index++;
+    return { condition, body: this.parseBody(indent, head), pos: head.pos };
+  }
+
+  // 「もし〜なら」「違えば」のあとの、字下げした中身
+  private parseBody(indent: number, head: Token): Statement[] {
+    const next = this.lines.at(this.index);
+    if (next === undefined || next.indent <= indent) {
+      throw new KotobunaError(`「${head.surface}」のあとに、字下げした中身が必要です`, head.pos);
+    }
+    return this.parseBlock(indent + 1);
+  }
 }
 
 // 「〜して」で次に渡す答え
@@ -143,13 +130,15 @@ interface Piped {
   token: Token;
 }
 
-// 一行ずつ読む
+// 一行の中を読む
 class LineParser {
   private readonly tokens: Token[];
-  private index = 0;
+  private index: number;
+  private readonly openParens: Token[] = []; // 今読んでいるかっこ
 
-  constructor(tokens: Token[]) {
+  constructor(tokens: Token[], start = 0) {
     this.tokens = tokens;
+    this.index = start;
   }
 
   parseStatement(): Statement {
@@ -158,6 +147,26 @@ class LineParser {
       return this.parseDeclaration();
     }
     return this.parseSentence();
+  }
+
+  // 「もし」のあとの、条件と「なら」
+  parseIfCondition(head: Token): Expr {
+    if (this.peek() === undefined || isGrammar(this.peek(), "なら")) {
+      throw new KotobunaError(`「${head.surface}」のあとに条件が必要です`, head.pos);
+    }
+    const condition = this.parseCondition();
+    const nara = this.peek();
+    if (nara === undefined) {
+      const last = this.tokens[this.tokens.length - 1];
+      throw new KotobunaError("条件のあとに「なら」が必要です", last.pos);
+    }
+    if (!isGrammar(nara, "なら")) {
+      this.rejectCloseParen(nara);
+      throw new KotobunaError("条件のあとに「なら」が必要です", nara.pos);
+    }
+    this.index++;
+    this.expectEnd("「なら」のあとには何も書けません。中身は次の行に、字下げして書いてください");
+    return condition;
   }
 
   // 型の「名前」は値
@@ -222,6 +231,12 @@ class LineParser {
           pending.push({ particle: "", value, pos: value.pos });
           continue;
         }
+        if (isSymbol(next, "=")) {
+          throw new KotobunaError(
+            "値を入れるときは「「a」を１にする」のように書きます（＝ は「等しい」の意味です）",
+            next.pos,
+          );
+        }
         this.rejectCloseParen(next);
         if (next.kind !== "grammar" || !PARTICLES.has(next.text)) {
           throw new KotobunaError("ここに「を」などの助詞が必要です", next.pos);
@@ -232,8 +247,8 @@ class LineParser {
       }
 
       this.index++;
-      const teBase = token.kind === "grammar" ? TE_FORMS.get(token.text) : undefined;
-      const verb = CALC_VERBS.get(teBase ?? (token.kind === "grammar" ? token.text : ""));
+      const teBase = TE_FORMS.get(grammarText(token));
+      const verb = CALC_VERBS.get(teBase ?? grammarText(token));
       if (verb !== undefined && teBase !== undefined) {
         piped = { value: this.applyCalcVerb(verb, token, pending, piped).value, token };
         pending = [];
@@ -242,6 +257,12 @@ class LineParser {
       if (verb !== undefined) {
         this.expectEnd(`「${token.surface}」のあとには何も書けません`);
         return this.finishRewrite(verb, token, pending, piped);
+      }
+      if (compareWordOf(token) !== undefined) {
+        throw new KotobunaError(
+          `「${token.surface}」は「もし」の条件の中で使います（例：もし「a」が０より大きいなら）`,
+          token.pos,
+        );
       }
       if (token.kind === "word") {
         this.expectEnd(`「${token.surface}」のあとには何も書けません`);
@@ -320,49 +341,181 @@ class LineParser {
     pending: Argument[],
     piped: Piped | null,
   ): { value: BinaryExpr; pattern: CalcPattern } {
-    rejectDuplicates(pending);
     if (pending.length > 0 && isBareCalc(pending[0].value)) {
       throw new KotobunaError(AMBIGUOUS_ORDER, pending[0].value.pos);
     }
+    const candidates = verb.patterns.map((p): [string, string] => [p.left, p.right]);
+    const index = this.choosePattern(candidates, token, pending, piped, verb.example);
+    const pattern = verb.patterns[index];
+    const [left, right] = fillSlots(candidates[index], pending, piped);
+    return {
+      value: { kind: "binary", op: verb.op, left, right, pos: firstPos(pending, left), opPos: token.pos, grouped: true },
+      pattern,
+    };
+  }
 
-    // どの形も値は二つなので、書かれていない数だけ場所が空いている
+  // 書かれている助詞と「〜して」の答えに合う形を選んで、その番号を返す
+  // 書き換えられる形が先に並んでいるので、合う形が二つあれば先のほうを使う
+  private choosePattern(
+    patterns: [string, string][],
+    token: Token,
+    pending: Argument[],
+    piped: Piped | null,
+    example: string,
+  ): number {
+    rejectDuplicates(pending);
     const given = pending.map((arg) => arg.particle);
-    const empty = 2 - given.length;
-    const candidates = verb.patterns.filter((p) => given.every((g) => g === p.left || g === p.right));
-    const fits = empty === (piped === null ? 0 : 1) ? candidates : [];
-    if (fits.length === 0) {
-      if (piped !== null && candidates.length > 0 && empty > 1) {
+    const empty = 2 - given.length; // どの形も値は二つなので、書かれていない数だけ場所が空いている
+    const index = patterns.findIndex(([left, right]) => given.every((g) => g === left || g === right));
+    if (index === -1 || empty !== (piped === null ? 0 : 1)) {
+      if (piped !== null && index !== -1 && empty > 1) {
         throw new KotobunaError(
           `「${piped.token.surface}」の答えを「${token.surface}」のどこに入れるのか、二通りに取れます`,
           token.pos,
         );
       }
-      throw new KotobunaError(`「${token.surface}」の使い方が違います（例：${verb.example}）`, token.pos);
+      throw new KotobunaError(`「${token.surface}」の使い方が違います（例：${example}）`, token.pos);
     }
+    return index;
+  }
 
-    // 書き換えられる形があれば、そちらを使う
-    const pattern = fits.find((p) => p.rewrites) ?? fits[0];
-    const slot = (particle: string): Expr => {
-      const arg = pending.find((a) => a.particle === particle);
-      if (arg !== undefined) {
-        return arg.value;
+  // 条件。「かつ」「または」でつながっていてもよい
+  private parseCondition(): Expr {
+    let left = this.parseConditionAtom();
+    let first: LogicOperator | null = null;
+
+    while (true) {
+      const token = this.peek();
+      const op = logicOperatorOf(token);
+      if (token === undefined || op === null) {
+        return left;
       }
-      if (piped === null) {
-        throw new Error("空いている場所がないはず");
+      if (first !== null && op !== first) {
+        throw new KotobunaError(AMBIGUOUS_LOGIC, token.pos);
       }
-      return piped.value;
-    };
-    const left = slot(pattern.left);
-    const right = slot(pattern.right);
-    const first = pending[0]?.value ?? left;
+      first = op;
+      this.index++;
+      if (!this.atValueStart()) {
+        throw this.fail(`「${token.surface}」のあとに条件が必要です`, (this.peek() ?? token).pos);
+      }
+      const right = this.parseConditionAtom();
+      left = { kind: "logic", op, left, right, pos: left.pos, opPos: token.pos };
+    }
+  }
+
+  // 比べる式を一つ読む。記号でも言葉でもよい
+  private parseConditionAtom(): Expr {
+    let pending: Argument[] = [];
+    let piped: Piped | null = null;
+
+    while (true) {
+      const token = this.peek();
+      if (token === undefined || isConditionEnd(token)) {
+        throw this.conditionEndedTooEarly(token, pending, piped);
+      }
+
+      if (this.atValueStart()) {
+        const value = this.parseValue(pending);
+        const next = this.peek();
+        if (next !== undefined && next.kind === "symbol" && COMPARE_SYMBOLS.has(next.text)) {
+          if (pending.length > 0 || piped !== null) {
+            throw new KotobunaError(`ここでは「${next.surface}」は使えません`, next.pos);
+          }
+          return this.parseSymbolCompare(value, next);
+        }
+        if (next === undefined || isConditionEnd(next)) {
+          return this.finishCopula(value, pending, piped);
+        }
+        if (compareWordOf(next)?.patterns.some(([, right]) => right === "")) {
+          pending.push({ particle: "", value, pos: value.pos });
+          continue;
+        }
+        if (next.kind !== "grammar" || !PARTICLES.has(next.text)) {
+          throw this.fail("ここに「が」などの助詞が必要です", next.pos);
+        }
+        this.index++;
+        pending.push({ particle: next.text, value, pos: next.pos });
+        continue;
+      }
+
+      this.index++;
+      const word = compareWordOf(token);
+      if (word !== undefined) {
+        return this.applyCompareWord(word, token, pending, piped);
+      }
+      const teBase = TE_FORMS.get(grammarText(token));
+      const verb = teBase === undefined ? undefined : CALC_VERBS.get(teBase);
+      if (verb !== undefined) {
+        piped = { value: this.applyCalcVerb(verb, token, pending, piped).value, token };
+        pending = [];
+        continue;
+      }
+      throw this.fail(`「${token.surface}」はここでは使えません`, token.pos);
+    }
+  }
+
+  private conditionEndedTooEarly(token: Token | undefined, pending: Argument[], piped: Piped | null): KotobunaError {
+    if (token === undefined && this.openParens.length > 0) {
+      return this.fail("", undefined);
+    }
+    const last = pending.at(-1);
+    if (last !== undefined) {
+      return new KotobunaError(`「${last.particle}」のあとに値が必要です`, last.pos);
+    }
+    if (piped !== null) {
+      return new KotobunaError(`「${piped.token.surface}」の答えを、どう比べるのかが必要です`, piped.token.pos);
+    }
+    const previous = this.tokens[this.index - 1];
+    return new KotobunaError(`「${previous.surface}」のあとに値が必要です`, (token ?? previous).pos);
+  }
+
+  // 「「a」＋１＞２」のような、記号で比べる式
+  private parseSymbolCompare(left: Expr, symbol: Token): CompareExpr {
+    this.index++;
+    const right = this.parseExpr();
+    const after = this.peek();
+    if (after !== undefined && after.kind === "symbol" && COMPARE_SYMBOLS.has(after.text)) {
+      throw new KotobunaError(
+        "比べる記号は、一つの条件に一つだけ使えます（例：１＜「x」かつ「x」＜１０）",
+        after.pos,
+      );
+    }
     return {
-      value: { kind: "binary", op: verb.op, left, right, pos: first.pos, opPos: token.pos, grouped: true },
-      pattern,
+      kind: "compare",
+      op: symbol.text as CompareOperator,
+      left,
+      right,
+      pos: left.pos,
+      opPos: symbol.pos,
     };
   }
 
-  // 「値＋助詞」が続いて、最後に値で終わる。変数を作るときの値と、かっこの中で使う
-  private parseValuePhrase(openParen: Token | null = null): Expr {
+  // 「「N」が０なら」のように、比べる言葉を書かずに「なら」などで終わったとき
+  private finishCopula(value: Expr, pending: Argument[], piped: Piped | null): Expr {
+    if (pending.length === 0 && piped === null) {
+      return value; // かっこで囲んだ条件か、ただの値（型チェックで調べる）
+    }
+    // 「が」の値か、「〜して」の答えと比べる
+    let subject: Expr | null = null;
+    if (pending.length === 0 && piped !== null) {
+      subject = piped.value;
+    } else if (pending.length === 1 && pending[0].particle === "が" && piped === null) {
+      subject = pending[0].value;
+    }
+    if (subject === null) {
+      throw new KotobunaError("比べ方がわかりません（例：もし「N」が０なら）", value.pos);
+    }
+    return { kind: "compare", op: "=", left: subject, right: value, pos: firstPos(pending, subject), opPos: value.pos };
+  }
+
+  private applyCompareWord(word: CompareWord, token: Token, pending: Argument[], piped: Piped | null): CompareExpr {
+    const index = this.choosePattern(word.patterns, token, pending, piped, word.example);
+    const [left, right] = fillSlots(word.patterns[index], pending, piped);
+    return { kind: "compare", op: word.op, left, right, pos: firstPos(pending, left), opPos: token.pos };
+  }
+
+  // 「値＋助詞」が続いて、最後に値で終わる。変数を作るときの値に使う
+  private parseValuePhrase(): Expr {
     const pending: Argument[] = [];
     while (true) {
       const token = this.peek();
@@ -383,12 +536,6 @@ class LineParser {
       }
       this.index++;
       pending.push({ particle: next.text, value, pos: next.pos });
-
-      // かっこの中で続きが読めないときは、かっこを閉じ忘れたと考える
-      const after = this.peek();
-      if (openParen !== null && !this.atValueStart() && (after === undefined || !isSymbol(after, ")"))) {
-        throw new KotobunaError("「（」が「）」で閉じられていません", openParen.pos);
-      }
     }
   }
 
@@ -444,7 +591,7 @@ class LineParser {
     if (token.text === "積") {
       return PRODUCT;
     }
-    if (token.kind === "grammar" && token.text === "わった") {
+    if (isGrammar(token, "わった")) {
       if (isGrammar(this.peek(), "とき")) {
         this.index++;
         if (!isGrammar(this.peek(), "の")) {
@@ -510,7 +657,7 @@ class LineParser {
     const token = this.peek();
     if (token === undefined || !isPrimaryStart(token)) {
       const previous = this.tokens[this.index - 1];
-      throw new KotobunaError(`「${previous.surface}」のあとに値が必要です`, (token ?? previous).pos);
+      throw this.fail(`「${previous.surface}」のあとに値が必要です`, (token ?? previous).pos);
     }
     this.index++;
 
@@ -525,12 +672,24 @@ class LineParser {
         return { kind: "name", name: token.text, pos: token.pos };
     }
 
-    // かっこ
-    const inner = this.parseValuePhrase(token);
+    // かっこ。中には条件も書ける
+    this.openParens.push(token);
+    const inner = this.parseCondition();
     if (this.matchSymbol([")"]) === null) {
-      throw new KotobunaError("「（」が「）」で閉じられていません", token.pos);
+      throw this.fail("", token.pos);
     }
+    this.openParens.pop();
     return inner.kind === "binary" || inner.kind === "negate" ? { ...inner, grouped: true } : inner;
+  }
+
+  // かっこの中で、「）」が来る前に続きが読めなくなったときは、かっこを閉じ忘れたと考える
+  private fail(message: string, pos: Position | undefined): KotobunaError {
+    const open = this.openParens.at(-1);
+    const current = this.peek();
+    if (open !== undefined && (current === undefined || !isSymbol(current, ")"))) {
+      return new KotobunaError("「（」が「）」で閉じられていません", open.pos);
+    }
+    return new KotobunaError(message, pos ?? this.tokens[this.tokens.length - 1].pos);
   }
 
   private peek(): Token | undefined {
@@ -577,6 +736,10 @@ function isGrammar(token: Token | undefined, text: string): boolean {
   return token !== undefined && token.kind === "grammar" && token.text === text;
 }
 
+function grammarText(token: Token): string {
+  return token.kind === "grammar" ? token.text : "";
+}
+
 function isSymbol(token: Token, text: string): boolean {
   return token.kind === "symbol" && token.text === text;
 }
@@ -603,6 +766,25 @@ function isNounStart(token: Token): boolean {
   return isGrammar(token, "わった") || isGrammar(token, "あまり");
 }
 
+function isConditionEnd(token: Token): boolean {
+  return isGrammar(token, "なら") || logicOperatorOf(token) !== null || isSymbol(token, ")");
+}
+
+function logicOperatorOf(token: Token | undefined): LogicOperator | null {
+  if (isGrammar(token, "かつ")) {
+    return "かつ";
+  }
+  if (isGrammar(token, "または") || isGrammar(token, "もしくは")) {
+    return "または";
+  }
+  return null;
+}
+
+// 「以上」「以下」「未満」は漢字の塊、ほかはひらがなにそろえた形で引く
+function compareWordOf(token: Token): CompareWord | undefined {
+  return token.kind === "grammar" || token.kind === "word" ? COMPARE_WORDS.get(token.text) : undefined;
+}
+
 // （）で囲んでいない記号の計算。言葉の計算の最初の値にすると、二通りに取れる
 function isBareCalc(expr: Expr): boolean {
   return (expr.kind === "binary" || expr.kind === "negate") && !expr.grouped;
@@ -616,6 +798,25 @@ function rejectDuplicates(args: Argument[]): void {
     }
     seen.add(arg.particle);
   }
+}
+
+// 助詞の場所に値を当てはめる。書かれていない場所には「〜して」の答えが入る
+function fillSlots([left, right]: [string, string], pending: Argument[], piped: Piped | null): [Expr, Expr] {
+  const slot = (particle: string): Expr => {
+    const arg = pending.find((a) => a.particle === particle);
+    if (arg !== undefined) {
+      return arg.value;
+    }
+    if (piped === null) {
+      throw new Error("空いている場所がないはず");
+    }
+    return piped.value;
+  };
+  return [slot(left), slot(right)];
+}
+
+function firstPos(pending: Argument[], fallback: Expr): Position {
+  return pending[0]?.value.pos ?? fallback.pos;
 }
 
 // エラーメッセージで値を見せる

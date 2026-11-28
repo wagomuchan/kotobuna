@@ -6,7 +6,7 @@ export type TokenKind =
   | "number" // 数
   | "word" // 漢字・カタカナの塊（関数の名前・型・予約語）
   | "grammar" // 助詞と、ひらがなや送り仮名のつく予約語（「を」「にする」「足す」など）
-  | "symbol"; // ＋－×÷％（）
+  | "symbol"; // ＋－×÷％（）と、比べる記号
 
 export interface Token {
   kind: TokenKind;
@@ -27,9 +27,12 @@ const QUOTES = new Set(["\u201d", "\u201c", "\uff02", '"']);
 // ひらがなの言葉。一番長く一致するもので切る
 const KANA_WORDS = [
   // 助詞
-  "を", "の", "は", "に", "と", "から", "で",
+  "を", "の", "は", "に", "と", "から", "で", "が", "より",
   // 予約語
-  "にする", "とき",
+  "にする", "とき", "もし", "なら", "ちがえば",
+  // 比べる
+  "ひとしい", "ひとしくない", "おなじ", "ちがう", "おおきい", "ちいさい", "こえる", "でない",
+  "かつ", "または", "もしくは",
   // 計算
   "たす", "たして", "くわえる", "くわえて", "ひく", "ひいて", "かける", "かけて",
   "わる", "わって", "わった", "ふやす", "へらす", "あまり",
@@ -51,6 +54,16 @@ const OKURIGANA_WORDS = new Map([
   ["増やす", "ふやす"],
   ["減らす", "へらす"],
   ["余り", "あまり"],
+  ["違えば", "ちがえば"],
+  ["等しい", "ひとしい"],
+  ["等しくない", "ひとしくない"],
+  ["同じ", "おなじ"],
+  ["違う", "ちがう"],
+  ["大きい", "おおきい"],
+  ["小さい", "ちいさい"],
+  ["超える", "こえる"],
+  ["且つ", "かつ"],
+  ["又は", "または"],
 ]);
 
 // 数字で始まる予約語
@@ -66,6 +79,22 @@ const SYMBOLS = new Map([
   ["%", "%"],
   ["(", "("],
   [")", ")"],
+  ["=", "="],
+  ["<", "<"],
+  [">", ">"],
+  ["\u2260", "≠"], // ≠
+  ["\u2264", "≤"], // ≤
+  ["\u2266", "≤"], // ≦
+  ["\u2265", "≥"], // ≥
+  ["\u2267", "≥"], // ≧
+]);
+
+// 全角モードのまま打てる二文字の記号（＜＝ など）
+const PAIR_SYMBOLS = new Map([
+  ["==", "="],
+  ["!=", "≠"],
+  ["<=", "≤"],
+  [">=", "≥"],
 ]);
 
 const WORD_CHAR = /[\p{Script=Han}\p{Script=Katakana}ー]/u;
@@ -276,6 +305,16 @@ function readTokens(items: Item[], line: number): Token[] {
       tokens.push({ kind: "grammar", text: word, surface: word, pos });
       i += Array.from(word).length;
       continue;
+    }
+
+    const nextItem = items.at(i + 1);
+    if (nextItem !== undefined && nextItem.kind === "char") {
+      const pair = PAIR_SYMBOLS.get(item.char + nextItem.char);
+      if (pair !== undefined) {
+        tokens.push({ kind: "symbol", text: pair, surface: item.original + nextItem.original, pos });
+        i += 2;
+        continue;
+      }
     }
 
     const symbol = SYMBOLS.get(item.char);
