@@ -25,6 +25,7 @@ const RUNTIME_NAMES = [
   "kb_read_word",
   "kb_input_error",
   "kb_input_int32",
+  "kb_fill_input_int32",
   "kb_print_string",
   "kb_print_int32",
   "kb_add_int32",
@@ -284,6 +285,16 @@ static bool kb_read_word(kb_word *word)
     return (int32_t)(negative ? -value : value);
 }`,
   },
+  kb_fill_input_int32: {
+    deps: ["kb_array_int32", "kb_input_int32"],
+    code: `/* 「「N」個の整数の「A」は入力」。入力から一つずつ、個数分読む */
+static void kb_fill_input_int32(kb_array_int32 array, int line, int column)
+{
+    for (int32_t i = 0; i < array.length; i++) {
+        array.items[i] = kb_input_int32(line, column);
+    }
+}`,
+  },
   kb_print_string: {
     deps: [],
     code: `static void kb_print_string(const char *s)
@@ -380,6 +391,13 @@ const C_TYPES: Record<ScalarType, string> = {
 const ARRAY_RUNTIME: Record<ScalarType, RuntimeName | null> = {
   string: null,
   int32: "kb_array_int32",
+  bool: null,
+};
+
+// 配列に「入力」で個数分読む関数
+const FILL_INPUT_RUNTIME: Record<ScalarType, RuntimeName | null> = {
+  string: null,
+  int32: "kb_fill_input_int32",
   bool: null,
 };
 
@@ -547,9 +565,17 @@ class Emitter {
         }
         this.use(runtime);
         this.frames[this.frames.length - 1].arrays.push(name);
-        const value = statement.value === null ? "0" : this.emitExpr(statement.value);
+        const input = statement.value?.kind === "input" ? statement.value : null;
+        const value = statement.value === null || input !== null ? "0" : this.emitExpr(statement.value);
         const create = `kb_new_array_${element}(${this.emitExpr(statement.size)}, ${value}, ${positionArgs(statement.pos)})`;
-        const declaration = `${cType(variable.type)} ${name} = ${create};`;
+        let declaration = `${cType(variable.type)} ${name} = ${create};`;
+        if (input !== null) {
+          const fill = FILL_INPUT_RUNTIME[element];
+          if (fill === null) {
+            throw new Error(`${element} の配列は入力で読めないはず`);
+          }
+          declaration += ` ${this.use(fill)}(${name}, ${positionArgs(input.pos)});`;
+        }
         return variable.read ? declaration : `${declaration} (void)${name};`;
       }
       case "declare": {

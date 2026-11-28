@@ -205,9 +205,7 @@ class Checker {
     const size = this.checkInteger(statement.size, "配列の個数は整数で書いてください");
     let value: TypedExpr | null = null;
     if (statement.value !== null) {
-      if (statement.value.kind === "input") {
-        throw new KotobunaError("配列の最初の値に「入力」を使う書き方は、まだ決まっていません", statement.value.pos);
-      }
+      // 「入力」なら、一つずつ個数分読む
       value = this.checkValueFor(element, statement.value, `「${statement.name}」の要素`);
     }
     const variable: Variable = { name: statement.name, type: { kind: "array", element }, read: false, counter: false };
