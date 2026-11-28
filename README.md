@@ -96,6 +96,7 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 - それ以外で、漢字・カタカナが続いている塊は、関数の名前・型・予約語として扱う。関数の名前は「」で囲まない
 - 数字のすぐ後の「個」「番目」「回」は、数を数える言葉（助数詞）として読む
 - ひらがなの部分は、助詞と予約語の一覧から一番長く一致するもので切る（「をかけて」は「を」と「かけて」）
+- 漢字のある予約語は、ふつうの日本語でもひらがなで書くことがあるものだけ、ひらがなでも書ける。りんご／林檎はどちらも書くが、時計を「とけい」とはまず書かない、という考え方。今ひらがなでも書けるのは、かける、わる（わって、わった）、あまり、こえる、くり返す・くりかえす、かつ、または
 - 塊ごと比べるので、「真」が予約語でも「真理判定」という関数名は使える
 
 ### 予約語
@@ -104,9 +105,9 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 
 | 種類 | 予約語 |
 |---|---|
-| 制御 | もし、なら、違えば、繰り返す、間、抜ける、返す、とは、にする |
-| 計算 | 足す、加える、引く、かける、割る、増やす、減らす、余り（ひらがなで書いた形も含む） |
-| 比べる | 等しい、同じ、違う、大きい、小さい、超える、以上、以下、未満、でない、かつ、または、もしくは（ひらがなや漢字で書いた形も含む） |
+| 制御 | もし、なら、違えば、繰り返す（くり返す、くりかえす）、間、抜ける、飛ばす、次へ、続ける、ずつ、増やしながら、減らしながら、返す、とは、にする |
+| 計算 | 足す、加える、引く、かける（掛ける）、割る（わる）、増やす、減らす、余り（あまり） |
+| 比べる | 等しい、同じ、違う、大きい、小さい、超える（こえる）、以上、以下、未満、でない、かつ（且つ）、または（又は）、もしくは |
 | 助数詞 | 個、番目、回 |
 | 型 | 整数、６４ビット整数、小数、真偽、文字 |
 | 値 | 真、偽 |
@@ -202,7 +203,7 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 | A を B で割った商 | A ÷ B | 値になるだけ |
 
 - 順番を入れ替えても同じ意味になる（「B を A に足す」は「A に B を足す」と同じ）
-- 漢字でもひらがなでも書ける（足す／たす、加える／くわえる、引く／ひく、かける／掛ける、割る／わる、余り／あまり、増やす／ふやす、減らす／へらす）
+- 「かける」「割る」「余り」は、ひらがなでも漢字でも書ける（かける／掛ける、割る／わる、余り／あまり）。ほかは漢字で書く
 - 和・積・商は最初から用意された言葉なので、自分で作る関数の名前には使えない
 
 ```
@@ -252,7 +253,7 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 | A が B 以下 | A ≦ B |
 
 - 順番を入れ替えても同じ意味になる（「０より「N」が大きい」は「「N」が０より大きい」と同じ）
-- 漢字でもひらがなでも書ける（等しい／ひとしい、同じ／おなじ、違う／ちがう、大きい／おおきい、小さい／ちいさい、超える／こえる）。以上・以下・未満は漢字だけ
+- 「超える」は「こえる」とも書ける。ほかは漢字で書く
 - 条件は「かつ（且つ）」「または（又は、もしくは）」でつなげられる
 - 「かつ」と「または」をかっこなしで混ぜるとエラーにする。どちらを先にまとめるか二通りに取れるため。先にまとめたいほうをかっこで囲む
 - 「かつ」「または」は左から順に調べ、答えが決まったらその先は調べない（C の `&&` `||` と同じ）。「「b」≠０かつ「a」÷「b」＞２」は、「b」が 0 なら割り算をしない
@@ -292,7 +293,13 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 ```
 
 - 数えながらの形では、宣言と同じく「整数の「i」」と型を書く
-- 繰り返しを途中でやめるときは「抜ける」と書く
+- 「〇回繰り返す」の回数が 0 なら、一度も実行しない。マイナスなら、意味をなさないので実行中に日本語のエラーで止める
+- 「整数の「i」を A から B まで繰り返す」は、「i」を A から 1 ずつ増やしながら、B まで（B も含めて）繰り返す。A が B より大きければ一度も実行しない（「２から「N」まで」が、N が 1 のとき一度も実行されないように）
+- 「〇ずつ増やしながら」「〇ずつ減らしながら」を「繰り返す」の前に書くと、進み方を変えられる。「〇ずつ」だけなら増やしながら。「減らしながら」のときは、A が B より小さければ一度も実行しない。終わりの数をちょうど踏まなくても、超えたところで止まる（「１から９まで３ずつ」は 1、4、7）。「〇ずつ」の数が 0 以下なら、実行中に日本語のエラーで止める
+- 数えるための変数（「i」）は、繰り返しの中では書き換えられない。言語によって書き換えたときの動きが違い、受け取り方がずれやすいため。ほかの変数は書き換えられる
+- 条件が続く間の形は、「〜間」でも「〜の間」でも書ける（「小さいの間」のような書き方も許す）
+- 繰り返しを途中でやめるときは「抜ける」と書く。入れ子のときは、いちばん内側の繰り返しをやめる
+- 今の回の残りを飛ばして次の回へ進むときは、「飛ばす」「次へ」「続ける」のどれかを書く
 
 ### 関数
 
@@ -483,18 +490,18 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 ## Language design
 
 - **Input**: Full-width and half-width letters, digits and symbols are treated as the same (Unicode NFKC normalization). This also applies inside variable names, so 「Ｎ」 and 「N」 are the same name (upper and lower case are still distinct). The contents of strings are kept exactly as written. Indentation uses one full-width space per level; indenting with half-width spaces or tabs is an error. 「、」 and 「。」 may be written but carry no meaning; 「。」 may appear only at the end of a line. Variable names are enclosed in 「」. Strings are enclosed in ” (all variants such as ＂, “ and ” are treated as the same; write ￥” for a quote inside a string).
-- **Tokenizing**: Anything in 「」 is a variable name and may contain any characters, including hiragana. A bare run of kanji and katakana is a function name, a type or a reserved word; function names are not enclosed. 個, 番目 and 回 right after a number are counters. Hiragana is split by longest match against particles and reserved words.
+- **Tokenizing**: Anything in 「」 is a variable name and may contain any characters, including hiragana. A bare run of kanji and katakana is a function name, a type or a reserved word; function names are not enclosed. 個, 番目 and 回 right after a number are counters. Hiragana is split by longest match against particles and reserved words. A reserved word with kanji may also be written in hiragana only when ordinary Japanese also writes it that way (currently かける, わる, あまり, こえる, くり返す／くりかえす, かつ and または).
 - **Reserved words**: kept to a minimum — control (もし, なら, 違えば, 繰り返す, 間, 抜ける, 返す, とは, にする), arithmetic (足す, 加える, 引く, かける, 割る, 増やす, 減らす, 余り, also in hiragana), comparison (等しい, 同じ, 違う, 大きい, 小さい, 超える, 以上, 以下, 未満, でない, かつ, または, もしくは), counters (個, 番目, 回), types (整数, ６４ビット整数, 小数, 真偽, 文字), values (真, 偽), and AI box words (おまかせ, 例, 時間). Features like 表示 (print), 入力 (input) and 和・積・商 (sum, product, quotient) are built-in, not reserved words.
 - **Comments**: `＃` for a line, and lines of `＃＃＃` to enclose a block. Comments are for humans and are never sent to AI.
 - **Types**: strict and fixed-width — 整数 = `int32_t`, ６４ビット整数 = `int64_t`, 小数 = `double`, 真偽 = `bool`, 文字 = `char32_t` (holds one Japanese character). Unsigned integers are left out of the first version because they invite mistakes.
 - **Strings**: version 1 supports only string literals; version 2 adds a string type whose length is always counted in characters.
 - **Variables**: declared as 「型の「名前」は値」 (e.g. 整数の「個数」は３) and reassigned with 「「名前」を値にする」. A variable must always be given an initial value. A variable created inside an indented block can be used only inside it, and a variable may not reuse the name of a variable from an outer block.
 - **Printing**: 表示 prints a value followed by a newline.
-- **Arithmetic**: ＋, －, ×, ÷ and ％ (remainder) follow the order of school arithmetic, with parentheses first. Arithmetic can also be written in words, and many phrasings are accepted: 「A に B を足す／加える」, 「A から B を引く」, 「A に B をかける」, 「A を B で割る」, 「A を B 増やす／減らす」, 「A を B で割った余り」, 「A と B の和／積」 and 「A を B で割った商」, in kanji or hiragana and in any order. Phrasings that can be read two ways, such as using 「A と B を足す」 to update a variable, are rejected with a suggestion. A line with only a symbolic expression is an error; symbols never update a variable. The て-form (「足して」) only passes its result on, into the one place the next word has left empty (more than one empty place is an error); only a line ending in the plain form updates a variable. An unparenthesized symbolic expression as the first value of word arithmetic (「１＋「N」を１０で割った余り」) is an error because it can be read two ways; parentheses decide which comes first. Integer arithmetic stays within integers: division truncates toward zero and the remainder follows C (－７÷２ is -3 and －７％２ is -1). Division by zero and overflow stop the program with a Japanese error.
+- **Arithmetic**: ＋, －, ×, ÷ and ％ (remainder) follow the order of school arithmetic, with parentheses first. Arithmetic can also be written in words, and many phrasings are accepted: 「A に B を足す／加える」, 「A から B を引く」, 「A に B をかける」, 「A を B で割る」, 「A を B 増やす／減らす」, 「A を B で割った余り」, 「A と B の和／積」 and 「A を B で割った商」, in any order. Phrasings that can be read two ways, such as using 「A と B を足す」 to update a variable, are rejected with a suggestion. A line with only a symbolic expression is an error; symbols never update a variable. The て-form (「足して」) only passes its result on, into the one place the next word has left empty (more than one empty place is an error); only a line ending in the plain form updates a variable. An unparenthesized symbolic expression as the first value of word arithmetic (「１＋「N」を１０で割った余り」) is an error because it can be read two ways; parentheses decide which comes first. Integer arithmetic stays within integers: division truncates toward zero and the remainder follows C (－７÷２ is -3 and －７％２ is -1). Division by zero and overflow stop the program with a Japanese error.
 - **Mutation vs. expression**: a line ending in the plain form of a verb (「「合計」に２をかける」) updates the variable; the て-form (「かけて」) passes the result on.
 - **Conditions**: 「もし 条件 なら」 followed by an indented block, with 「違えばもし」 (else if) and 「違えば」 (else). Comparisons use ＝ (equal; ＝ never assigns), ≠, ＜, ＞, ≦, ≧, plus two-character forms typable in full-width mode (＝＝, ！＝, ＜＝, ＞＝), or words such as 「A が B と等しい」, 「A が B」, 「A が B でない」, 「A が B より大きい」, 「A が B 以上」 and 「A が B 未満」. Conditions are joined with かつ and または; mixing them without parentheses is an error, and they are evaluated left to right, stopping as soon as the answer is known (like C's `&&` and `||`).
 - **Input and arrays**: using 入力 as a value reads one item from standard input, parsed according to the variable's type. Items are separated by spaces or newlines, as with C's scanf. If the input cannot be read at run time (nothing left, not a number, or out of range for the type), the program stops with a Japanese error pointing at that 入力 in the source. Full-width digits, signs and spaces in the input are read like half-width ones. 入力 may be used only when storing into a variable (「整数の「N」は入力」, 「「N」を入力にする」), so that the type and the order of reading are never unclear. 「２０００００個の整数の「A」」 declares a fixed-length array, and 「「A」の１番目」 accesses an element. Indexing starts at **1**, matching Japanese 「１番目」; out-of-range access stops with a Japanese error, and the compiler always tells AI that Kotobuna's n-th element is C's [n-1].
-- **Loops**: 「５回繰り返す」 (fixed count), 「整数の「i」を１から「N」まで繰り返す」 (for), 「〜の間」 (while), and 抜ける (break).
+- **Loops**: 「５回繰り返す」 (fixed count; 0 runs nothing, a negative count stops with an error), 「整数の「i」を１から「N」まで繰り返す」 (for; counts up by one including N, and runs nothing if the start is larger; 「〇ずつ増やしながら」 and 「〇ずつ減らしながら」 change the step, which must be 1 or more), 「〜間」 or 「〜の間」 (while), 抜ける (break, innermost loop) and 飛ばす, 次へ or 続ける (continue). The counting variable cannot be changed inside the loop.
 - **Functions**: defined with 「〜とは」 ("… means …"). Argument and return types are written in the definition. Particles act as argument names, so argument order does not matter. 「〜して」 passes a result on to the next step.
 
 ## AI boxes
