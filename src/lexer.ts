@@ -390,7 +390,15 @@ function followsCount(tokens: Token[]): boolean {
   if (last === undefined) {
     return false;
   }
-  return last.kind === "number" || last.kind === "name" || last.kind === "string" || (last.kind === "symbol" && last.text === ")");
+  if (last.kind === "number" || last.kind === "name" || last.kind === "string") {
+    return true;
+  }
+  // 「「A」の長さ番目」のように、配列の個数のすぐ後ろも
+  return (
+    (last.kind === "symbol" && last.text === ")") ||
+    (last.kind === "word" && (last.text === "個数" || last.text === "サイズ")) ||
+    (last.kind === "grammar" && last.text === "長さ")
+  );
 }
 
 function isEndMark(char: string): boolean {
