@@ -41,6 +41,51 @@ define(
 }`,
 );
 
+// 文字列。char32_t の並びと、その長さ（文字数）。書き換えないので、「〇番目」は元の並びの一部を指すだけで作れる
+define(
+  "kb_string",
+  [],
+  `typedef struct {
+    const char32_t *chars;
+    int32_t length;
+} kb_string;`,
+);
+
+// 入力から読んだ文字列など、プログラムの終わりまで使うものを覚えておき、終わるときに解放する
+define(
+  "kb_keep",
+  ["kb_runtime_error"],
+  `static void **kb_kept = NULL;
+static size_t kb_kept_count = 0;
+static size_t kb_kept_capacity = 0;
+
+static void kb_free_kept(void)
+{
+    for (size_t i = 0; i < kb_kept_count; i++) {
+        free(kb_kept[i]);
+    }
+    free(kb_kept);
+}
+
+static void kb_keep(void *pointer)
+{
+    if (kb_kept_count == kb_kept_capacity) {
+        if (kb_kept_capacity == 0) {
+            atexit(kb_free_kept);
+        }
+        size_t capacity = kb_kept_capacity == 0 ? 16 : kb_kept_capacity * 2;
+        void **grown = realloc(kb_kept, capacity * sizeof(void *));
+        if (grown == NULL) {
+            kb_runtime_error(0, 0, "メモリが足りません");
+        }
+        kb_kept = grown;
+        kb_kept_capacity = capacity;
+    }
+    kb_kept[kb_kept_count] = pointer;
+    kb_kept_count++;
+}`,
+);
+
 define(
   "kb_overflow",
   ["kb_runtime_error"],
@@ -140,32 +185,34 @@ define(
 define(
   "kb_index_error",
   ["kb_runtime_error"],
-  `/* 番号は 1 から数える */
-static _Noreturn void kb_index_error(int64_t index, int32_t length, const char *name, int line, int column)
+  `/* 番号は 1 から数える。unit は「個」（配列）か「文字」（文字列） */
+static _Noreturn void kb_index_error(int64_t index, int32_t length, const char *name, const char *unit, int line, int column)
 {
     char message[512];
     if (index < 1) {
         snprintf(message, sizeof message, "「%s」の %" PRId64 " 番目はありません。番号は 1 から数えます", name, index);
     } else {
-        snprintf(message, sizeof message, "「%s」の %" PRId64 " 番目はありません。「%s」は %" PRId32 " 個です",
-            name, index, name, length);
+        snprintf(message, sizeof message, "「%s」の %" PRId64 " 番目はありません。「%s」は %" PRId32 " %sです",
+            name, index, name, length, unit);
     }
     kb_runtime_error(line, column, message);
 }`,
 );
 
 // 配列は、要素の型ごとに同じ書き方で作る
-const ARRAY_ELEMENTS: [string, string][] = [
-  ["int32", "int32_t"],
-  ["int64", "int64_t"],
-  ["float64", "double"],
-  ["bool", "bool"],
+// [型, C の型, 0 でない値かを調べる式]
+const ARRAY_ELEMENTS: [string, string, string][] = [
+  ["int32", "int32_t", "value != 0"],
+  ["int64", "int64_t", "value != 0"],
+  ["float64", "double", "value != 0"],
+  ["bool", "bool", "value"],
+  ["string", "kb_string", "value.length != 0"],
 ];
 
-for (const [t, c] of ARRAY_ELEMENTS) {
+for (const [t, c, nonZero] of ARRAY_ELEMENTS) {
   define(
     `kb_array_${t}`,
-    ["kb_runtime_error", "kb_check_length"],
+    t === "string" ? ["kb_runtime_error", "kb_check_length", "kb_string"] : ["kb_runtime_error", "kb_check_length"],
     `typedef struct {
     ${c} *items;
     int32_t length;
@@ -179,7 +226,7 @@ static kb_array_${t} kb_new_array_${t}(int64_t length, ${c} value, int line, int
         if (array.items == NULL) {
             kb_runtime_error(line, column, "配列を作るためのメモリが足りません");
         }
-        if (value != 0) {
+        if (${nonZero}) {
             for (int32_t i = 0; i < array.length; i++) {
                 array.items[i] = value;
             }
@@ -195,7 +242,7 @@ static kb_array_${t} kb_new_array_${t}(int64_t length, ${c} value, int line, int
 static ${c} *kb_at_${t}(kb_array_${t} array, int64_t index, const char *name, int line, int column)
 {
     if (index < 1 || index > array.length) {
-        kb_index_error(index, array.length, name, line, column);
+        kb_index_error(index, array.length, name, "個", line, column);
     }
     return &array.items[index - 1];
 }`,
@@ -279,37 +326,14 @@ define(
 }`,
 );
 
+// 入力を 1 文字ずつ読む
 define(
-  "kb_read_word",
+  "kb_read_char",
   [],
-  `#define KB_WORD_SIZE 256
-
-/* 入力から読んだ一つ */
-typedef struct {
-    char shown[KB_WORD_SIZE]; /* 入力に書いてあったとおりの形。エラーで見せる */
-    char ascii[KB_WORD_SIZE]; /* 全角を半角にそろえた形 */
-    bool too_long;
-} kb_word;
-
-static bool kb_is_space(long code)
+  `static bool kb_is_space(long code)
 {
     return code == ' ' || code == '\\t' || code == '\\n' || code == '\\r' || code == '\\v' || code == '\\f'
         || code == 0x3000;
-}
-
-/* 全角の英数字・記号（U+FF01 から U+FF5E）と、数学のマイナス（U+2212）を半角にそろえる */
-static char kb_ascii_of(long code)
-{
-    if (code >= 0xff01 && code <= 0xff5e) {
-        return (char)(code - 0xfee0);
-    }
-    if (code == 0x2212) {
-        return '-';
-    }
-    if (code < 0x80) {
-        return (char)code;
-    }
-    return '?';
 }
 
 /* UTF-8 の 1 文字を読んで、文字の番号を返す。bytes には読んだとおりのバイトを入れる。入力の終わりなら -1 */
@@ -342,6 +366,35 @@ static long kb_read_char(char bytes[4], int *length)
         code = (code << 6) | (next & 0x3f);
     }
     return code;
+}`,
+);
+
+// 入力から、空白と改行で区切った一つ（数を読むとき）を読む
+define(
+  "kb_read_word",
+  ["kb_read_char"],
+  `#define KB_WORD_SIZE 256
+
+/* 入力から読んだ一つ */
+typedef struct {
+    char shown[KB_WORD_SIZE]; /* 入力に書いてあったとおりの形。エラーで見せる */
+    char ascii[KB_WORD_SIZE]; /* 全角を半角にそろえた形 */
+    bool too_long;
+} kb_word;
+
+/* 全角の英数字・記号（U+FF01 から U+FF5E）と、数学のマイナス（U+2212）を半角にそろえる */
+static char kb_ascii_of(long code)
+{
+    if (code >= 0xff01 && code <= 0xff5e) {
+        return (char)(code - 0xfee0);
+    }
+    if (code == 0x2212) {
+        return '-';
+    }
+    if (code < 0x80) {
+        return (char)code;
+    }
+    return '?';
 }
 
 /* 空白と改行で区切った一つを読む。全角スペースも区切りとして読む。入力がもうなければ false */
@@ -513,13 +566,116 @@ static void kb_fill_input_float64(kb_array_float64 array, int line, int column)
 }`,
 );
 
+// 文字列の表示。char32_t を UTF-8 にして出す
 define(
   "kb_print_string",
-  [],
-  `static void kb_print_string(const char *s)
+  ["kb_string"],
+  `static void kb_put_utf8(char32_t c)
 {
-    fputs(s, stdout);
+    if (c < 0x80) {
+        putchar((int)c);
+    } else if (c < 0x800) {
+        putchar((int)(0xc0 | (c >> 6)));
+        putchar((int)(0x80 | (c & 0x3f)));
+    } else if (c < 0x10000) {
+        putchar((int)(0xe0 | (c >> 12)));
+        putchar((int)(0x80 | ((c >> 6) & 0x3f)));
+        putchar((int)(0x80 | (c & 0x3f)));
+    } else {
+        putchar((int)(0xf0 | (c >> 18)));
+        putchar((int)(0x80 | ((c >> 12) & 0x3f)));
+        putchar((int)(0x80 | ((c >> 6) & 0x3f)));
+        putchar((int)(0x80 | (c & 0x3f)));
+    }
+}
+
+static void kb_print_string(kb_string s)
+{
+    for (int32_t i = 0; i < s.length; i++) {
+        kb_put_utf8(s.chars[i]);
+    }
     putchar('\\n');
+}`,
+);
+
+// 1 文字目から順に、文字の番号で比べる。a が先なら負、同じなら 0、あとなら正
+define(
+  "kb_compare_string",
+  ["kb_string"],
+  `static int kb_compare_string(kb_string a, kb_string b)
+{
+    int32_t n = a.length < b.length ? a.length : b.length;
+    for (int32_t i = 0; i < n; i++) {
+        if (a.chars[i] != b.chars[i]) {
+            return a.chars[i] < b.chars[i] ? -1 : 1;
+        }
+    }
+    return a.length < b.length ? -1 : a.length > b.length ? 1 : 0;
+}`,
+);
+
+// 文字列の「〇番目」。元の並びの一部を指すだけなので、写さない
+define(
+  "kb_char_at",
+  ["kb_string", "kb_index_error"],
+  `static kb_string kb_char_at(kb_string s, int64_t index, const char *name, int line, int column)
+{
+    if (index < 1 || index > s.length) {
+        kb_index_error(index, s.length, name, "文字", line, column);
+    }
+    return (kb_string){ s.chars + (index - 1), 1 };
+}`,
+);
+
+// 入力から文字列を一つ読む。長さに上限はない。読んだ文字列はプログラムの終わりまで使える
+define(
+  "kb_input_string",
+  ["kb_string", "kb_read_char", "kb_keep"],
+  `static kb_string kb_input_string(int line, int column)
+{
+    char bytes[4];
+    int length;
+    long code;
+    do {
+        code = kb_read_char(bytes, &length);
+        if (code < 0) {
+            kb_runtime_error(line, column, "入力がもうありません");
+        }
+    } while (kb_is_space(code));
+
+    size_t capacity = 16;
+    size_t count = 0;
+    char32_t *chars = malloc(capacity * sizeof(char32_t));
+    if (chars == NULL) {
+        kb_runtime_error(line, column, "入力を読むためのメモリが足りません");
+    }
+    while (code >= 0 && !kb_is_space(code)) {
+        if (count == capacity) {
+            capacity *= 2;
+            char32_t *grown = realloc(chars, capacity * sizeof(char32_t));
+            if (grown == NULL || capacity > INT32_MAX) {
+                kb_runtime_error(line, column, "入力の文字列が長すぎます");
+            }
+            chars = grown;
+        }
+        chars[count] = (char32_t)code;
+        count++;
+        code = kb_read_char(bytes, &length);
+    }
+    kb_keep(chars);
+    return (kb_string){ chars, (int32_t)count };
+}`,
+);
+
+define(
+  "kb_fill_input_string",
+  ["kb_array_string", "kb_input_string"],
+  `/* 「「N」個の文字列の「A」は入力」。入力から一つずつ、個数分読む */
+static void kb_fill_input_string(kb_array_string array, int line, int column)
+{
+    for (int32_t i = 0; i < array.length; i++) {
+        array.items[i] = kb_input_string(line, column);
+    }
 }`,
 );
 

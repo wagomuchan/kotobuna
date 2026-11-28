@@ -37,7 +37,7 @@ import {
   type CompareWord,
 } from "./words.ts";
 
-const TYPE_NAMES = new Set(["整数", "64ビット整数", "小数", "真偽", "文字"]);
+const TYPE_NAMES = new Set(["整数", "64ビット整数", "小数", "真偽", "文字列"]);
 const PARTICLES = new Set(["を", "に", "と", "から", "で", "の", "が", "より"]);
 const COMPARE_SYMBOLS = new Set<string>(["=", "≠", "<", ">", "≤", "≥"]);
 

@@ -26,7 +26,7 @@ const HEADERS = [
 ];
 
 const C_TYPES: Record<ScalarType, string> = {
-  string: "const char *",
+  string: "kb_string",
   int32: "int32_t",
   int64: "int64_t",
   float64: "double",
@@ -47,9 +47,6 @@ function requireRuntime(base: string, type: ScalarType): string {
   return name;
 }
 
-function cType(type: Type): string {
-  return typeof type === "string" ? C_TYPES[type] : `kb_array_${type.element}`;
-}
 
 function scalarOf(type: Type): ScalarType {
   if (typeof type !== "string") {
@@ -135,7 +132,7 @@ class Emitter {
       if (typeof param.type !== "string") {
         this.use(requireRuntime("kb_array", param.type.element));
       }
-      return `${cType(param.type)} ${cName(param)}`;
+      return `${this.cType(param.type)} ${cName(param)}`;
     });
     return `static ${returnType} ${functionName(fn.info)}(${params.length === 0 ? "void" : params.join(", ")})`;
   }
@@ -148,6 +145,18 @@ class Emitter {
       ? [`${INDENT}${this.use("kb_no_return")}(${toCString(fn.info.name)}, ${positionArgs(fn.pos)});`]
       : [];
     return [this.functionSignature(fn), "{", ...unused, ...body, ...end, "}"];
+  }
+
+  // C の型の名前。文字列や配列のときは、その型の定義も出す
+  private cType(type: Type): string {
+    if (type === "string") {
+      this.use("kb_string");
+      return C_TYPES.string;
+    }
+    if (typeof type !== "string") {
+      return this.use(requireRuntime("kb_array", type.element));
+    }
+    return C_TYPES[type];
   }
 
   private use(name: string): string {
@@ -244,7 +253,7 @@ class Emitter {
         }
         // 解放する配列から値を読んでいるかもしれないので、先に値を取っておく
         const id = ++this.tempCount;
-        return `{ ${cType(statement.value.type)} kb_r${id} = ${value}; ${frees}return kb_r${id}; }`;
+        return `{ ${this.cType(statement.value.type)} kb_r${id} = ${value}; ${frees}return kb_r${id}; }`;
       }
       case "declareArray": {
         const variable = statement.variable;
@@ -253,9 +262,9 @@ class Emitter {
         this.use(requireRuntime("kb_array", element));
         this.frames[this.frames.length - 1].arrays.push(name);
         const input = statement.value?.kind === "input" ? statement.value : null;
-        const value = statement.value === null || input !== null ? "0" : this.emitExpr(statement.value);
+        const value = statement.value === null || input !== null ? zeroValue(element) : this.emitExpr(statement.value);
         const create = `kb_new_array_${element}(${this.emitExpr(statement.size)}, ${value}, ${positionArgs(statement.pos)})`;
-        let declaration = `${cType(variable.type)} ${name} = ${create};`;
+        let declaration = `${this.cType(variable.type)} ${name} = ${create};`;
         if (input !== null) {
           declaration += ` ${this.use(requireRuntime("kb_fill_input", element))}(${name}, ${positionArgs(input.pos)});`;
         }
@@ -263,7 +272,7 @@ class Emitter {
       }
       case "declare": {
         const name = cName(statement.variable);
-        const declaration = `${cType(statement.variable.type)} ${name} = ${this.emitExpr(statement.value)};`;
+        const declaration = `${this.cType(statement.variable.type)} ${name} = ${this.emitExpr(statement.value)};`;
         return statement.variable.read ? declaration : `${declaration} (void)${name};`;
       }
       case "assign":
@@ -326,7 +335,7 @@ class Emitter {
 
     const variable = statement.variable;
     const name = cName(variable);
-    const declare = `const ${cType(variable.type)} ${name} = (${cType(variable.type)})${n};`;
+    const declare = `const ${this.cType(variable.type)} ${name} = (${this.cType(variable.type)})${n};`;
     return [
       this.lineDirective(statement.line),
       `${pad}for (${inits.join(", ")}; ${more}; ${advance}) {`,
@@ -372,7 +381,7 @@ class Emitter {
         return this.emitExpr(operand);
       }
       const name = `kb_t${++this.tempCount}`;
-      this.temps.push(`${cType(operand.type)} ${name};`);
+      this.temps.push(`${this.cType(operand.type)} ${name};`);
       assigns.push(`${name} = ${this.emitExpr(operand)}, `);
       return name;
     });
@@ -388,7 +397,8 @@ class Emitter {
   private emitExpr(expr: TypedExpr): string {
     switch (expr.kind) {
       case "string":
-        return toCString(expr.value);
+        this.use("kb_string");
+        return `((kb_string){ U${toCString(expr.value)}, ${Array.from(expr.value).length} })`;
       case "int":
         return intLiteral(expr.value, expr.type);
       case "float":
@@ -401,6 +411,12 @@ class Emitter {
         return cName(expr.variable);
       case "index":
         return `(*${this.emitAt(expr.variable, expr.index, expr.pos)})`;
+      case "charAt": {
+        const args = [this.emitExpr(expr.value), this.emitExpr(expr.index), toCString(expr.name), positionArgs(expr.pos)];
+        return `${this.use("kb_char_at")}(${args.join(", ")})`;
+      }
+      case "stringLength":
+        return `(${this.emitExpr(expr.value)}).length`;
       case "length":
         return `${cName(expr.variable)}.length`;
       case "negate":
@@ -428,7 +444,7 @@ class Emitter {
         const op = COMPARE_OPERATORS[expr.op];
         const { values, prefix } = this.emitOperands([expr.left, expr.right]);
         if (expr.left.type === "string") {
-          return sequenced(prefix, `(strcmp(${values[0]}, ${values[1]}) ${op} 0)`);
+          return sequenced(prefix, `(${this.use("kb_compare_string")}(${values[0]}, ${values[1]}) ${op} 0)`);
         }
         return sequenced(prefix, `(${values[0]} ${op} ${values[1]})`);
       }
@@ -444,6 +460,20 @@ function intLiteral(value: bigint, type: ScalarType): string {
     return value === -9223372036854775808n ? "INT64_MIN" : `INT64_C(${value})`;
   }
   return value === -2147483648n ? "INT32_MIN" : value.toString();
+}
+
+// 配列の最初の中身。値を書かなかったときに使う
+function zeroValue(type: ScalarType): string {
+  switch (type) {
+    case "string":
+      return "((kb_string){ NULL, 0 })";
+    case "bool":
+      return "false";
+    case "float64":
+      return "0.0";
+    default:
+      return "0";
+  }
 }
 
 // 引数は、定義に書いた順に並べ直して渡す
@@ -471,6 +501,10 @@ function containsCall(expr: TypedExpr): boolean {
       return containsCall(expr.value);
     case "index":
       return containsCall(expr.index);
+    case "charAt":
+      return containsCall(expr.value) || containsCall(expr.index);
+    case "stringLength":
+      return containsCall(expr.value);
     default:
       return false;
   }

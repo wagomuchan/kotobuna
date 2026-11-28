@@ -68,6 +68,8 @@ export type TypedExpr =
   | { kind: "not"; type: "bool"; operand: TypedExpr }
   | { kind: "variable"; type: Type; variable: Variable }
   | { kind: "index"; type: ScalarType; variable: Variable; index: TypedExpr; pos: Position }
+  | { kind: "charAt"; type: "string"; value: TypedExpr; name: string; index: TypedExpr; pos: Position } // 文字列の「〇番目」
+  | { kind: "stringLength"; type: "int32"; value: TypedExpr } // 文字列の長さ
   | { kind: "length"; type: "int32"; variable: Variable }
   | { kind: "call"; type: ScalarType; call: TypedCall }
   | { kind: "convert"; type: ScalarType; value: TypedExpr; pos: Position }
@@ -161,7 +163,7 @@ function widerType(a: NumericType, b: NumericType): NumericType {
 // 最初から用意されている言葉。自分で作る関数の名前には使えない
 const BUILTIN_NAMES = new Set([
   "表示", "入力", "変換", "和", "積", "商", "個数", "サイズ", "結果", "値", "配列", "間", "以上", "以下", "未満",
-  "整数", "64ビット整数", "小数", "真偽", "文字",
+  "整数", "64ビット整数", "小数", "真偽", "文字列",
 ]);
 
 // 変数を作るときに書ける型
@@ -170,6 +172,7 @@ const DECLARABLE_TYPES = new Map<string, ScalarType>([
   ["64ビット整数", "int64"],
   ["小数", "float64"],
   ["真偽", "bool"],
+  ["文字列", "string"],
 ]);
 
 const INT32_MIN = -2147483648n;
@@ -393,6 +396,12 @@ class Checker {
     const target = statement.target;
     const line = target.pos.line;
     if (target.kind === "index") {
+      if (this.isStringVariable(target.array)) {
+        throw new KotobunaError(
+          "文字列の「〇番目」の 1 文字だけを書き換えることはできません（まるごと入れ替えるときは「「S」を〜にする」）",
+          target.pos,
+        );
+      }
       const element = this.checkIndex(target);
       if (element.variable.readonly === "parameter") {
         throw new KotobunaError(`「${element.variable.name}」は引数なので、中身も書き換えられません`, target.pos);
@@ -653,8 +662,19 @@ class Checker {
         variable.read = true;
         return { kind: "variable", type: variable.type, variable };
       }
-      case "index":
-        return this.checkIndex(expr);
+      case "index": {
+        if (expr.array.kind === "name" && !this.isStringVariable(expr.array)) {
+          return this.checkIndex(expr);
+        }
+        // 文字列の「〇番目」。「「A」の１番目の２番目」のように、文字列の配列の要素にも使える
+        const value = this.checkExpr(expr.array);
+        if (value.type !== "string") {
+          throw new KotobunaError("配列の中に配列を入れる書き方は、まだ使えません", expr.counterPos);
+        }
+        const name = expr.array.kind === "name" ? expr.array.name : "文字列";
+        const index = this.checkInteger(expr.index, "「〇番目」の数は整数で書いてください");
+        return { kind: "charAt", type: "string", value, name, index, pos: expr.pos };
+      }
       case "typeRef":
         throw new KotobunaError(`型の名前「${expr.typeName}」は、「〜を${expr.typeName}に変換」のときだけ書けます`, expr.pos);
       case "call": {
@@ -672,10 +692,15 @@ class Checker {
       }
       case "length": {
         if (expr.array.kind !== "name") {
-          throw new KotobunaError("配列の中に配列を入れる書き方は、まだ使えません", expr.wordPos);
+          // 「「A」の１番目の長さ」のように、文字列の配列の要素の長さ
+          const value = this.checkExpr(expr.array);
+          if (value.type !== "string") {
+            throw new KotobunaError("配列の中に配列を入れる書き方は、まだ使えません", expr.wordPos);
+          }
+          return { kind: "stringLength", type: "int32", value };
         }
         const variable = this.lookup(expr.array.name, expr.array.pos);
-        if (typeof variable.type === "string") {
+        if (typeof variable.type === "string" && variable.type !== "string") {
           throw new KotobunaError(`「${variable.name}」は配列ではないので、「${expr.word}」は使えません`, expr.wordPos);
         }
         variable.read = true;
@@ -718,6 +743,10 @@ class Checker {
     }
   }
 
+  private isStringVariable(expr: Expr): boolean {
+    return expr.kind === "name" && this.find(expr.name)?.variable.type === "string";
+  }
+
   // 「「A」の「i」番目」。番号は 1 から数える。範囲の外かどうかは、実行するときに調べる
   private checkIndex(expr: IndexExpr): Extract<TypedExpr, { kind: "index" }> {
     if (expr.array.kind !== "name") {
@@ -748,7 +777,7 @@ class Checker {
         pos,
       });
     }
-    if ((left.type === "string" || left.type === "bool") && op !== "=" && op !== "≠") {
+    if (left.type === "bool" && op !== "=" && op !== "≠") {
       throw new KotobunaError(`${typeLabel(left.type)}は、等しいか等しくないかだけ比べられます`, pos);
     }
     return { kind: "compare", type: "bool", op, left, right };
