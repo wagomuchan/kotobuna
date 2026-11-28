@@ -81,7 +81,7 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 
 - 全角と半角の英数字・記号は同じものとして読む（Unicode の NFKC 正規化）。「」で囲んだ名前の中も同じように読むので、「Ｎ」と「N」は同じ名前になる。大文字と小文字は区別する
 - ” で囲んだ文字列の中は変換せず、書いたとおりに残す
-- ＋－＝＜＞ はそのまま使え、× と ÷ の代わりに「かける」「わる」とも書ける
+- ＋－％＝＜＞ はそのまま使え、× と ÷ も使える。計算は「足す」「引く」「かける」「割る」「割った余り」のように言葉でも書ける
 - 字下げは全角スペースで行う
 - 変数の名前は「」で囲む
 - 文字列は ” で囲む。IME によって出る「”」「＂」や、エディタが直した「“」「”」は、すべて同じ記号として読む。文字列の中で ” を使うときは「￥”」と書く
@@ -171,6 +171,12 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 「合計」に２をかける          ＃ 行が「かける」で終わる → 「合計」を２倍に書き換える
 「値段」に１．１をかけて返す  ＃ 「かけて」と続く → 計算した結果を次に渡す
 ```
+
+- 記号の計算は、算数と同じ順番で行う。× ÷ ％ は ＋ － より先に計算し、かっこ（）の中をいちばん先に計算する
+- 整数どうしの計算の答えは整数になる。型は型の中で閉じている
+- 整数の割り算は、小数点以下を切り捨てる。マイナスの数は 0 に近いほうへ切り捨てる（C と同じ。－７÷２ は -3）
+- 余りは ％ で書く。マイナスの数の余りも C と同じ（－７％２ は -1）。「割った答え × 割る数 ＋ 余り ＝ 元の数」がいつも成り立つ
+- 0 で割ったときと、計算の答えが型に入らないとき（あふれ）は、日本語のエラーで止める
 
 ### 入力と配列
 
@@ -283,6 +289,7 @@ Kotobuna では、次のお約束を守って使ってもらいます。
 ## エラー
 
 - Kotobuna のエラーは日本語で出す。場所も「hello.kb の 3 行目 5 文字目：〜」のように日本語で示す。全角も半角も 1 文字と数える
+- 実行中のエラー（0 で割る、あふれ、範囲の外の読み書き）も、同じ形の日本語で出して止める
 - gcc のエラーは英語のまま出す。ただし変換した C に `#line` を入れ、行番号が Kotobuna のソースか固定ファイルを指すようにする。どちらを指すかで、人間の書いた部分と AI の書いた部分のどちらで起きたかがわかる
 - 型のチェックを Kotobuna 側で済ませ、AI が中身を書いた時点で gcc に通すことで、gcc のエラーが出る場面をできるだけ減らす
 
@@ -318,6 +325,7 @@ Kotobuna では、次のお約束を守って使ってもらいます。
 ## まだ決まっていないこと
 
 - 固定ファイルと記録の形式
+- 言葉で書く計算の細かい書き方（どの助詞で何を表すかなど）
 - 文字列の型（第二版）
 
 ## 開発体制
@@ -400,6 +408,7 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 - **Strings**: version 1 supports only string literals; version 2 adds a string type whose length is always counted in characters.
 - **Variables**: declared as 「型の「名前」は値」 (e.g. 整数の「個数」は３) and reassigned with 「「名前」を値にする」. A variable must always be given an initial value.
 - **Printing**: 表示 prints a value followed by a newline.
+- **Arithmetic**: ＋, －, ×, ÷ and ％ (remainder) follow the order of school arithmetic, with parentheses first. Arithmetic can also be written in words (足す, 引く, かける, 割る, 割った余り). Integer arithmetic stays within integers: division truncates toward zero and the remainder follows C (－７÷２ is -3 and －７％２ is -1). Division by zero and overflow stop the program with a Japanese error.
 - **Mutation vs. expression**: a line ending in the plain form of a verb (「「合計」に２をかける」) updates the variable; the て-form (「かけて」) passes the result on.
 - **Input and arrays**: using 入力 as a value reads one item from standard input, parsed according to the variable's type. 「２０００００個の整数の「A」」 declares a fixed-length array, and 「「A」の１番目」 accesses an element. Indexing starts at **1**, matching Japanese 「１番目」; out-of-range access stops with a Japanese error, and the compiler always tells AI that Kotobuna's n-th element is C's [n-1].
 - **Loops**: 「５回繰り返す」 (fixed count), 「整数の「i」を１から「N」まで繰り返す」 (for), 「〜の間」 (while), and 抜ける (break).
@@ -435,7 +444,7 @@ No one can tell afterwards whether a text file was typed by a human or written b
 ## Compilation modes and errors
 
 - **Consultation mode** asks the human when AI is unsure; **silent mode** compiles only from the fixed file and the record, for automated builds.
-- Kotobuna's own errors are in Japanese, and so is the location, e.g. 「hello.kb の 3 行目 5 文字目：〜」 (line 3, character 5; full-width and half-width characters each count as one). gcc errors are shown as they are, but `#line` directives make them point to the Kotobuna source or the fixed file, which also shows whether the error is in the human part or the AI part.
+- Kotobuna's own errors are in Japanese, and so is the location, e.g. 「hello.kb の 3 行目 5 文字目：〜」 (line 3, character 5; full-width and half-width characters each count as one). Runtime errors (division by zero, overflow, out-of-range access) are reported the same way. gcc errors are shown as they are, but `#line` directives make them point to the Kotobuna source or the fixed file, which also shows whether the error is in the human part or the AI part.
 
 ## Architecture
 
@@ -459,6 +468,7 @@ Solving competitive-programming-style problems that use only standard input and 
 ## Open questions
 
 - The formats of the fixed file and the record
+- The details of writing arithmetic in words (which particle means what)
 - A string type (version 2)
 
 ## How Kotobuna itself is built
