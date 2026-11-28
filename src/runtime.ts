@@ -369,15 +369,15 @@ static long kb_read_char(char bytes[4], int *length)
 }`,
 );
 
-// 入力から、空白と改行で区切った一つ（数を読むとき）を読む
+// 数として読む一つ。入力から読んだものと、数に変換する文字列のどちらにも使う
 define(
-  "kb_read_word",
-  ["kb_read_char"],
+  "kb_word",
+  [],
   `#define KB_WORD_SIZE 256
 
-/* 入力から読んだ一つ */
+/* 数として読む一つ */
 typedef struct {
-    char shown[KB_WORD_SIZE]; /* 入力に書いてあったとおりの形。エラーで見せる */
+    char shown[KB_WORD_SIZE]; /* 書いてあったとおりの形。エラーで見せる */
     char ascii[KB_WORD_SIZE]; /* 全角を半角にそろえた形 */
     bool too_long;
 } kb_word;
@@ -391,13 +391,18 @@ static char kb_ascii_of(long code)
     if (code == 0x2212) {
         return '-';
     }
-    if (code < 0x80) {
+    if (code > 0 && code < 0x80) { /* 0 は文字列の終わりと見分けられないので読めない文字にする */
         return (char)code;
     }
     return '?';
-}
+}`,
+);
 
-/* 空白と改行で区切った一つを読む。全角スペースも区切りとして読む。入力がもうなければ false */
+// 入力から、空白と改行で区切った一つ（数を読むとき）を読む
+define(
+  "kb_read_word",
+  ["kb_read_char", "kb_word"],
+  `/* 空白と改行で区切った一つを読む。全角スペースも区切りとして読む。入力がもうなければ false */
 static bool kb_read_word(kb_word *word)
 {
     char bytes[4];
@@ -430,13 +435,14 @@ static bool kb_read_word(kb_word *word)
 }`,
 );
 
+// 読んだ一つ（kb_word）が数として読めなかったとき。subject は何を読んでいたか（「入力の」「変換する文字列」）
 define(
-  "kb_input_error",
-  ["kb_runtime_error", "kb_read_word"],
-  `static _Noreturn void kb_input_error(int line, int column, const kb_word *word, const char *reason)
+  "kb_word_error",
+  ["kb_runtime_error", "kb_word"],
+  `static _Noreturn void kb_word_error(int line, int column, const char *subject, const kb_word *word, const char *reason)
 {
     char message[KB_WORD_SIZE + 128];
-    snprintf(message, sizeof message, "入力の「%s%s」%s", word->shown, word->too_long ? "…" : "", reason);
+    snprintf(message, sizeof message, "%s「%s%s」%s", subject, word->shown, word->too_long ? "…" : "", reason);
     kb_runtime_error(line, column, message);
 }`,
 );
@@ -444,30 +450,26 @@ define(
 for (const t of INT_TYPES) {
   const { c, min, max, label } = INT_INFO[t];
   define(
-    `kb_input_${t}`,
-    ["kb_read_word", "kb_input_error"],
-    `static ${c} kb_input_${t}(int line, int column)
+    `kb_parse_${t}`,
+    ["kb_word", "kb_word_error"],
+    `static ${c} kb_parse_${t}(const kb_word *word, const char *subject, int line, int column)
 {
-    kb_word word;
-    if (!kb_read_word(&word)) {
-        kb_runtime_error(line, column, "入力がもうありません");
-    }
-    const char *p = word.ascii;
+    const char *p = word->ascii;
     bool negative = false;
     if (*p == '+' || *p == '-') {
         negative = *p == '-';
         p++;
     }
     if (*p == '\\0') {
-        kb_input_error(line, column, &word, "は${label}として読めません");
+        kb_word_error(line, column, subject, word, "は${label}として読めません");
     }
     /* 符号なしで数えて、入りきらなくなったら数えるのをやめる */
     uint64_t limit = negative ? (uint64_t)${max} + 1 : (uint64_t)${max};
     uint64_t value = 0;
-    bool too_big = word.too_long;
+    bool too_big = word->too_long;
     for (; *p != '\\0'; p++) {
         if (*p < '0' || *p > '9') {
-            kb_input_error(line, column, &word, "は${label}として読めません");
+            kb_word_error(line, column, subject, word, "は${label}として読めません");
         }
         uint64_t digit = (uint64_t)(*p - '0');
         if (too_big || value > (limit - digit) / 10) {
@@ -477,12 +479,24 @@ for (const t of INT_TYPES) {
         }
     }
     if (too_big) {
-        kb_input_error(line, column, &word, negative ? "は小さすぎて${label}に入りません" : "は大きすぎて${label}に入りません");
+        kb_word_error(line, column, subject, word, negative ? "は小さすぎて${label}に入りません" : "は大きすぎて${label}に入りません");
     }
     if (negative) {
         return value == (uint64_t)${max} + 1 ? ${min} : -(${c})value;
     }
     return (${c})value;
+}`,
+  );
+  define(
+    `kb_input_${t}`,
+    ["kb_read_word", `kb_parse_${t}`],
+    `static ${c} kb_input_${t}(int line, int column)
+{
+    kb_word word;
+    if (!kb_read_word(&word)) {
+        kb_runtime_error(line, column, "入力がもうありません");
+    }
+    return kb_parse_${t}(&word, "入力の", line, column);
 }`,
   );
   define(
@@ -499,8 +513,8 @@ static void kb_fill_input_${t}(kb_array_${t} array, int line, int column)
 }
 
 define(
-  "kb_input_float64",
-  ["kb_read_word", "kb_input_error"],
+  "kb_parse_float64",
+  ["kb_word", "kb_word_error"],
   `/* 「-1.5」「3」「1e-5」の形か。「.5」「5.」や inf、nan は読まない */
 static bool kb_is_decimal(const char *p)
 {
@@ -537,20 +551,29 @@ static bool kb_is_decimal(const char *p)
     return *p == '\\0';
 }
 
-static double kb_input_float64(int line, int column)
+static double kb_parse_float64(const kb_word *word, const char *subject, int line, int column)
+{
+    if (word->too_long || !kb_is_decimal(word->ascii)) {
+        kb_word_error(line, column, subject, word, "は小数として読めません");
+    }
+    double value = strtod(word->ascii, NULL);
+    if (!isfinite(value)) {
+        kb_word_error(line, column, subject, word, "は大きすぎて小数に入りません");
+    }
+    return value;
+}`,
+);
+
+define(
+  "kb_input_float64",
+  ["kb_read_word", "kb_parse_float64"],
+  `static double kb_input_float64(int line, int column)
 {
     kb_word word;
     if (!kb_read_word(&word)) {
         kb_runtime_error(line, column, "入力がもうありません");
     }
-    if (word.too_long || !kb_is_decimal(word.ascii)) {
-        kb_input_error(line, column, &word, "は小数として読めません");
-    }
-    double value = strtod(word.ascii, NULL);
-    if (!isfinite(value)) {
-        kb_input_error(line, column, &word, "は大きすぎて小数に入りません");
-    }
-    return value;
+    return kb_parse_float64(&word, "入力の", line, column);
 }`,
 );
 
@@ -902,3 +925,117 @@ for (const t of INT_TYPES) {
 }`,
   );
 }
+
+// 文字列と数の変換。文字列を数にするときは、入力から数を読むときと同じ決まりで読む
+define(
+  "kb_word_from_string",
+  ["kb_word", "kb_string"],
+  `/* 文字列を、入力から読んだ一つと同じ形（kb_word）にする。全角の英数字は半角にそろえる */
+static void kb_word_from_string(kb_string s, kb_word *word)
+{
+    size_t shown = 0;
+    size_t ascii = 0;
+    word->too_long = false;
+    for (int32_t i = 0; i < s.length; i++) {
+        char32_t c = s.chars[i];
+        char bytes[4];
+        size_t length = 0;
+        if (c < 0x80) {
+            bytes[length++] = (char)c;
+        } else if (c < 0x800) {
+            bytes[length++] = (char)(0xc0 | (c >> 6));
+            bytes[length++] = (char)(0x80 | (c & 0x3f));
+        } else if (c < 0x10000) {
+            bytes[length++] = (char)(0xe0 | (c >> 12));
+            bytes[length++] = (char)(0x80 | ((c >> 6) & 0x3f));
+            bytes[length++] = (char)(0x80 | (c & 0x3f));
+        } else {
+            bytes[length++] = (char)(0xf0 | (c >> 18));
+            bytes[length++] = (char)(0x80 | ((c >> 12) & 0x3f));
+            bytes[length++] = (char)(0x80 | ((c >> 6) & 0x3f));
+            bytes[length++] = (char)(0x80 | (c & 0x3f));
+        }
+        if (shown + length < KB_WORD_SIZE && ascii + 1 < KB_WORD_SIZE) {
+            memcpy(word->shown + shown, bytes, length);
+            shown += length;
+            word->ascii[ascii] = kb_ascii_of((long)c);
+            ascii++;
+        } else {
+            word->too_long = true;
+        }
+    }
+    word->shown[shown] = '\\0';
+    word->ascii[ascii] = '\\0';
+}`,
+);
+
+for (const t of ["int32", "int64", "float64"]) {
+  const c = t === "float64" ? "double" : INT_INFO[t as IntType].c;
+  define(
+    `kb_string_to_${t}`,
+    ["kb_word_from_string", `kb_parse_${t}`],
+    `static ${c} kb_string_to_${t}(kb_string s, int line, int column)
+{
+    kb_word word;
+    kb_word_from_string(s, &word);
+    return kb_parse_${t}(&word, "変換する文字列", line, column);
+}`,
+  );
+}
+
+define(
+  "kb_string_from_ascii",
+  ["kb_string", "kb_keep"],
+  `/* 半角の文字だけの文字列から kb_string を作る。作った文字列はプログラムの終わりまで使える */
+static kb_string kb_string_from_ascii(const char *text, int line, int column)
+{
+    size_t length = strlen(text);
+    char32_t *chars = malloc((length == 0 ? 1 : length) * sizeof(char32_t));
+    if (chars == NULL) {
+        kb_runtime_error(line, column, "文字列を作るためのメモリが足りません");
+    }
+    for (size_t i = 0; i < length; i++) {
+        chars[i] = (unsigned char)text[i];
+    }
+    kb_keep(chars);
+    return (kb_string){ chars, (int32_t)length };
+}`,
+);
+
+for (const t of INT_TYPES) {
+  const { c, format } = INT_INFO[t];
+  define(
+    `kb_${t}_to_string`,
+    ["kb_string_from_ascii"],
+    `/* 表示と同じ形にする */
+static kb_string kb_${t}_to_string(${c} x, int line, int column)
+{
+    char text[32];
+    snprintf(text, sizeof text, "%" ${format}, x);
+    return kb_string_from_ascii(text, line, column);
+}`,
+  );
+}
+
+define(
+  "kb_float64_to_string",
+  ["kb_string_from_ascii", "kb_format_float64"],
+  `/* 表示と同じ形にする */
+static kb_string kb_float64_to_string(double x, int line, int column)
+{
+    char text[64];
+    kb_format_float64(x, text, sizeof text);
+    return kb_string_from_ascii(text, line, column);
+}`,
+);
+
+define(
+  "kb_bool_to_string",
+  ["kb_string"],
+  `static kb_string kb_bool_to_string(bool x, int line, int column)
+{
+    (void)line;
+    (void)column;
+    return (kb_string){ x ? U"真" : U"偽", 1 };
+}`,
+);

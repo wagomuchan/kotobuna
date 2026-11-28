@@ -538,7 +538,13 @@ class Checker {
     }
     const target = this.declarableType(typeExpr.typeName, typeExpr.pos);
     const value = this.checkExpr(valueExpr);
-    if (!(isNumeric(value.type) && isNumeric(target)) && value.type !== target) {
+    // 数どうし、数や真偽から文字列、文字列から数へ変換できる
+    const convertible =
+      value.type === target ||
+      (isNumeric(value.type) && isNumeric(target)) ||
+      (target === "string" && (isNumeric(value.type) || value.type === "bool")) ||
+      (value.type === "string" && isNumeric(target));
+    if (!convertible) {
       throw new KotobunaError(`${typeLabel(value.type)}は${typeLabel(target)}に変換できません`, valueExpr.pos);
     }
     return { kind: "convert", type: target, value, pos };
