@@ -2,7 +2,7 @@
 
 **人間と AI の分担を明示し、記録に残せる日本語のプログラミング言語**
 
-> 状態：構想段階（実装前）。2026年11月28日に構想を公開しました。
+> 状態：開発中。おまかせ（AI の部分）なしで、Kotobuna を C に変換する部分を作っています（作る順番の 1.）。おまかせはまだ使えません。2026年11月28日に構想を公開しました。
 
 [English version is below.](#english)
 
@@ -488,7 +488,7 @@ Kotobuna は人間と AI の分担を明示する言語なので、Kotobuna 自�
 
 **A Japanese programming language that makes the division of work between human and AI explicit and keeps a record of it**
 
-> Status: concept stage (not yet implemented). The concept was published on November 28, 2026.
+> Status: in development. The compiler from Kotobuna to C, without AI boxes, is being built (step 1 of the development order). AI boxes are not available yet. The concept was published on November 28, 2026.
 
 ## What is Kotobuna?
 
