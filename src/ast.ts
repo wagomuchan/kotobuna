@@ -29,7 +29,8 @@ export interface BinaryExpr {
   left: Expr;
   right: Expr;
   pos: Position; // 式の始まり
-  opPos: Position; // 記号の場所
+  opPos: Position; // 記号か、計算の言葉の場所
+  grouped: boolean; // （）で囲んだか、言葉で書いた計算か。二通りに取れるかを調べるのに使う
 }
 
 // 「－５」
@@ -37,13 +38,14 @@ export interface NegateExpr {
   kind: "negate";
   operand: Expr;
   pos: Position;
+  grouped: boolean;
 }
 
 export type Expr = StringLiteral | NumberLiteral | NameRef | BinaryExpr | NegateExpr;
 
-// 「”こんにちは”を」のように、助詞をつけて関数に渡す値
+// 「”こんにちは”を」のように、助詞をつけて渡す値
 export interface Argument {
-  particle: string;
+  particle: string; // 「「回数」を１増やす」の「１」のように、助詞のない値は ""
   value: Expr;
   pos: Position; // 助詞の場所
 }
@@ -53,6 +55,7 @@ export interface CallStatement {
   kind: "call";
   name: string;
   args: Argument[];
+  piped: Expr | null; // 「〜して」で渡された答え
   pos: Position; // 関数の名前の場所
 }
 

@@ -5,12 +5,13 @@ export type TokenKind =
   | "string" // ” で囲んだ文字列
   | "number" // 数
   | "word" // 漢字・カタカナの塊（関数の名前・型・予約語）
-  | "kana" // ひらがなの言葉（助詞・予約語）
+  | "grammar" // 助詞と、ひらがなや送り仮名のつく予約語（「を」「にする」「足す」など）
   | "symbol"; // ＋－×÷％（）
 
 export interface Token {
   kind: TokenKind;
-  text: string;
+  text: string; // grammar は、ひらがなにそろえた形（「足す」も「たす」も「たす」）
+  surface: string; // 書いたときの形。エラーで見せる
   pos: Position;
 }
 
@@ -21,10 +22,36 @@ export interface Line {
 }
 
 // 文字列を囲む記号。IME やエディタによって出るものが違うので、すべて同じに扱う
-const QUOTES = new Set(["”", "“", "＂", '"']);
+const QUOTES = new Set(["\u201d", "\u201c", "\uff02", '"']);
 
 // ひらがなの言葉。一番長く一致するもので切る
-const KANA_WORDS = ["を", "の", "は", "にする"];
+const KANA_WORDS = [
+  // 助詞
+  "を", "の", "は", "に", "と", "から", "で",
+  // 予約語
+  "にする", "とき",
+  // 計算
+  "たす", "たして", "くわえる", "くわえて", "ひく", "ひいて", "かける", "かけて",
+  "わる", "わって", "わった", "ふやす", "へらす", "あまり",
+];
+
+// 送り仮名のつく予約語と、ひらがなにそろえた形
+const OKURIGANA_WORDS = new Map([
+  ["足す", "たす"],
+  ["足して", "たして"],
+  ["加える", "くわえる"],
+  ["加えて", "くわえて"],
+  ["引く", "ひく"],
+  ["引いて", "ひいて"],
+  ["掛ける", "かける"],
+  ["掛けて", "かけて"],
+  ["割る", "わる"],
+  ["割って", "わって"],
+  ["割った", "わった"],
+  ["増やす", "ふやす"],
+  ["減らす", "へらす"],
+  ["余り", "あまり"],
+]);
 
 // 数字で始まる予約語
 const DIGIT_WORDS = ["64ビット整数"];
@@ -33,7 +60,7 @@ const DIGIT_WORDS = ["64ビット整数"];
 const SYMBOLS = new Map([
   ["+", "+"],
   ["-", "-"],
-  ["\u2212", "-"], // −（数学のマイナス）
+  ["\u2212", "-"], // 数学のマイナス記号（U+2212）
   ["×", "×"],
   ["÷", "÷"],
   ["%", "%"],
@@ -41,26 +68,12 @@ const SYMBOLS = new Map([
   [")", ")"],
 ]);
 
-// エラーで見せるときの記号
-const SYMBOL_LABELS = new Map([
-  ["+", "＋"],
-  ["-", "－"],
-  ["%", "％"],
-  ["(", "（"],
-  [")", "）"],
-]);
-
-// エラーメッセージの中で、トークンを書いたときの形で見せる
-export function tokenLabel(token: Token): string {
-  return token.kind === "symbol" ? (SYMBOL_LABELS.get(token.text) ?? token.text) : token.text;
-}
-
 const WORD_CHAR = /[\p{Script=Han}\p{Script=Katakana}ー]/u;
 const HIRAGANA = /\p{Script=Hiragana}/u;
 const DIGIT = /[0-9]/;
 const SPACE = /^\s$/u;
 // 前の文字とまとめて変換する文字（濁点など）
-const COMBINING_MARK = /[\p{M}ﾞﾟ]/u;
+const COMBINING_MARK = /[\p{M}\uff9e\uff9f]/u;
 
 // NFKC で変換したあとの 1 文字
 interface CharItem {
@@ -73,7 +86,7 @@ interface CharItem {
 type Item = CharItem | Token;
 
 export function tokenize(source: string): Line[] {
-  const texts = source.replace(/^﻿/, "").split(/\r\n|\r|\n/);
+  const texts = source.replace(/^\ufeff/, "").split(/\r\n|\r|\n/);
   const lines: Line[] = [];
   let blockComment: Position | null = null;
 
@@ -114,7 +127,7 @@ function tokenizeLine(text: string, lineNumber: number): Line | null {
 
   // 字下げは NFKC で半角スペースに変わってしまうので、変換する前に数える
   let indent = 0;
-  while (chars[indent] === "　") {
+  while (chars[indent] === "\u3000") {
     indent++;
   }
 
@@ -146,7 +159,8 @@ function splitItems(chars: string[], start: number, line: number): Item[] {
       if (end === -1) {
         throw new KotobunaError("文字列が ” で閉じられていません", pos);
       }
-      items.push({ kind: "string", text: chars.slice(i + 1, end).join(""), pos });
+      const text = chars.slice(i + 1, end).join("");
+      items.push({ kind: "string", text, surface: text, pos });
       i = end + 1;
       continue;
     }
@@ -158,7 +172,7 @@ function splitItems(chars: string[], start: number, line: number): Item[] {
 
     if (normalized === "「") {
       const name = readName(chars, i, pos);
-      items.push({ kind: "name", text: name.text, pos });
+      items.push({ kind: "name", text: name.text, surface: `「${name.text}」`, pos });
       i = name.end;
       continue;
     }
@@ -193,7 +207,7 @@ function readName(chars: string[], start: number, pos: Position): { text: string
   throw new KotobunaError("名前が 」 で閉じられていません", pos);
 }
 
-// 濁点などが続くときは、まとめて 1 文字分として扱う（ｶﾞ → ガ）
+// 濁点などが続くときは、まとめて 1 文字分として扱う（半角の「ｶ」と濁点 → ガ）
 function unitEnd(chars: string[], start: number): number {
   let end = start + 1;
   while (end < chars.length && COMBINING_MARK.test(chars[end])) {
@@ -215,28 +229,42 @@ function readTokens(items: Item[], line: number): Token[] {
     }
 
     const pos = { line, column: item.column };
-    if (SPACE.test(item.char)) {
+    // 「、」は読む人のための区切りなので、スペースと同じに読み飛ばす
+    if (SPACE.test(item.char) || item.char === "、") {
       i++;
       continue;
+    }
+    // 「。」は行の終わりにだけ書ける
+    if (item.char === "。") {
+      if (!items.slice(i).every((rest) => rest.kind === "char" && isEndMark(rest.char))) {
+        throw new KotobunaError("「。」は行の終わりにだけ書けます", pos);
+      }
+      break;
     }
 
     if (DIGIT.test(item.char)) {
       const word = matchDigitWord(items, i);
       if (word !== null) {
-        tokens.push({ kind: "word", text: word, pos });
+        tokens.push({ kind: "word", text: word, surface: word, pos });
         i += Array.from(word).length;
         continue;
       }
       const text = takeWhile(items, i, DIGIT);
-      tokens.push({ kind: "number", text, pos });
+      tokens.push({ kind: "number", text, surface: text, pos });
       i += text.length;
       continue;
     }
 
     if (WORD_CHAR.test(item.char)) {
-      const text = takeWhile(items, i, WORD_CHAR);
-      tokens.push({ kind: "word", text, pos });
-      i += Array.from(text).length;
+      const run = takeWhile(items, i, WORD_CHAR);
+      const okurigana = matchOkurigana(items, i, run);
+      const surface = okurigana ?? run;
+      if (okurigana === null) {
+        tokens.push({ kind: "word", text: run, surface, pos });
+      } else {
+        tokens.push({ kind: "grammar", text: OKURIGANA_WORDS.get(okurigana) ?? okurigana, surface, pos });
+      }
+      i += Array.from(surface).length;
       continue;
     }
 
@@ -245,14 +273,14 @@ function readTokens(items: Item[], line: number): Token[] {
       if (word === null) {
         throw new KotobunaError(`「${takeWhile(items, i, HIRAGANA)}」は知らない言葉です`, pos);
       }
-      tokens.push({ kind: "kana", text: word, pos });
+      tokens.push({ kind: "grammar", text: word, surface: word, pos });
       i += Array.from(word).length;
       continue;
     }
 
     const symbol = SYMBOLS.get(item.char);
     if (symbol !== undefined) {
-      tokens.push({ kind: "symbol", text: symbol, pos });
+      tokens.push({ kind: "symbol", text: symbol, surface: item.original, pos });
       i++;
       continue;
     }
@@ -260,6 +288,10 @@ function readTokens(items: Item[], line: number): Token[] {
     throw new KotobunaError(`「${item.original}」はここでは使えません`, pos);
   }
   return tokens;
+}
+
+function isEndMark(char: string): boolean {
+  return SPACE.test(char) || char === "、" || char === "。";
 }
 
 // start から、pattern に合う文字が続くところまでをつなげて返す
@@ -285,6 +317,21 @@ function matchDigitWord(items: Item[], start: number): string | null {
     }
   }
   return null;
+}
+
+// 「足す」のような送り仮名つきの予約語。漢字の部分は、塊と同じでないといけない
+function matchOkurigana(items: Item[], start: number, run: string): string | null {
+  let best: string | null = null;
+  for (const word of OKURIGANA_WORDS.keys()) {
+    const kanji = Array.from(word).filter((c) => WORD_CHAR.test(c));
+    if (!word.startsWith(run) || kanji.length !== Array.from(run).length) {
+      continue;
+    }
+    if (startsWith(items, start, word) && (best === null || word.length > best.length)) {
+      best = word;
+    }
+  }
+  return best;
 }
 
 function matchKanaWord(items: Item[], start: number): string | null {

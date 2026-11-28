@@ -104,6 +104,7 @@ class Checker {
     throw new KotobunaError(`「${statement.name}」という関数はありません`, statement.pos);
   }
 
+  // 「表示」は「を」の場所を一つ持つ。「〜して」で渡された答えは、そこが空いていれば入る
   private checkPrint(statement: CallStatement): TypedStatement {
     let target: Expr | null = null;
     for (const arg of statement.args) {
@@ -114,6 +115,12 @@ class Checker {
         throw new KotobunaError("「表示」に「を」で渡すものが二つあります", arg.pos);
       }
       target = arg.value;
+    }
+    if (statement.piped !== null) {
+      if (target !== null) {
+        throw new KotobunaError("「表示」の「を」の場所がもう埋まっているので、前の答えを入れる場所がありません", statement.pos);
+      }
+      target = statement.piped;
     }
     if (target === null) {
       throw new KotobunaError("「表示」には、表示するものを「を」で渡してください", statement.pos);
