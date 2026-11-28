@@ -152,6 +152,7 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 
 - 最初に値を入れるときは「型の「名前」は値」と書く
 - 書き換えるときは「「名前」を値にする」と書く
+- 値を入れずに変数を作ることはできない。最初の値を必ず書く
 
 ### 表示
 
@@ -397,7 +398,7 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 - **Comments**: `＃` for a line, and lines of `＃＃＃` to enclose a block. Comments are for humans and are never sent to AI.
 - **Types**: strict and fixed-width — 整数 = `int32_t`, ６４ビット整数 = `int64_t`, 小数 = `double`, 真偽 = `bool`, 文字 = `char32_t` (holds one Japanese character). Unsigned integers are left out of the first version because they invite mistakes.
 - **Strings**: version 1 supports only string literals; version 2 adds a string type whose length is always counted in characters.
-- **Variables**: declared as 「型の「名前」は値」 (e.g. 整数の「個数」は３) and reassigned with 「「名前」を値にする」.
+- **Variables**: declared as 「型の「名前」は値」 (e.g. 整数の「個数」は３) and reassigned with 「「名前」を値にする」. A variable must always be given an initial value.
 - **Printing**: 表示 prints a value followed by a newline.
 - **Mutation vs. expression**: a line ending in the plain form of a verb (「「合計」に２をかける」) updates the variable; the て-form (「かけて」) passes the result on.
 - **Input and arrays**: using 入力 as a value reads one item from standard input, parsed according to the variable's type. 「２０００００個の整数の「A」」 declares a fixed-length array, and 「「A」の１番目」 accesses an element. Indexing starts at **1**, matching Japanese 「１番目」; out-of-range access stops with a Japanese error, and the compiler always tells AI that Kotobuna's n-th element is C's [n-1].
