@@ -6,6 +6,13 @@ export interface StringLiteral {
   pos: Position;
 }
 
+export interface NumberLiteral {
+  kind: "number";
+  text: string; // 半角にそろえた数字
+  value: bigint;
+  pos: Position;
+}
+
 // 「」で囲んだ名前
 export interface NameRef {
   kind: "name";
@@ -13,7 +20,7 @@ export interface NameRef {
   pos: Position;
 }
 
-export type Expr = StringLiteral | NameRef;
+export type Expr = StringLiteral | NumberLiteral | NameRef;
 
 // 「”こんにちは”を」のように、助詞をつけて関数に渡す値
 export interface Argument {
@@ -30,7 +37,25 @@ export interface CallStatement {
   pos: Position; // 関数の名前の場所
 }
 
-export type Statement = CallStatement;
+// 「整数の「個数」は３」
+export interface DeclareStatement {
+  kind: "declare";
+  typeName: string;
+  typePos: Position;
+  name: string;
+  namePos: Position;
+  value: Expr;
+}
+
+// 「「個数」を５にする」
+export interface AssignStatement {
+  kind: "assign";
+  name: string;
+  namePos: Position;
+  value: Expr;
+}
+
+export type Statement = CallStatement | DeclareStatement | AssignStatement;
 
 export interface Program {
   statements: Statement[];

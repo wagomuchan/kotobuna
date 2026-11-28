@@ -3,6 +3,7 @@ import { KotobunaError, type Position } from "./error.ts";
 export type TokenKind =
   | "name" // 「」で囲んだ名前
   | "string" // ” で囲んだ文字列
+  | "number" // 数
   | "word" // 漢字・カタカナの塊（関数の名前・型・予約語）
   | "kana"; // ひらがなの言葉（助詞・予約語）
 
@@ -22,10 +23,14 @@ export interface Line {
 const QUOTES = new Set(["”", "“", "＂", '"']);
 
 // ひらがなの言葉。一番長く一致するもので切る
-const KANA_WORDS = ["を"];
+const KANA_WORDS = ["を", "の", "は", "にする"];
+
+// 数字で始まる予約語
+const DIGIT_WORDS = ["64ビット整数"];
 
 const WORD_CHAR = /[\p{Script=Han}\p{Script=Katakana}ー]/u;
 const HIRAGANA = /\p{Script=Hiragana}/u;
+const DIGIT = /[0-9]/;
 const SPACE = /^\s$/u;
 // 前の文字とまとめて変換する文字（濁点など）
 const COMBINING_MARK = /[\p{M}ﾞﾟ]/u;
@@ -188,6 +193,19 @@ function readTokens(items: Item[], line: number): Token[] {
       continue;
     }
 
+    if (DIGIT.test(item.char)) {
+      const word = matchDigitWord(items, i);
+      if (word !== null) {
+        tokens.push({ kind: "word", text: word, pos });
+        i += Array.from(word).length;
+        continue;
+      }
+      const text = takeWhile(items, i, DIGIT);
+      tokens.push({ kind: "number", text, pos });
+      i += text.length;
+      continue;
+    }
+
     if (WORD_CHAR.test(item.char)) {
       const text = takeWhile(items, i, WORD_CHAR);
       tokens.push({ kind: "word", text, pos });
@@ -221,6 +239,18 @@ function takeWhile(items: Item[], start: number, pattern: RegExp): string {
     text += item.char;
   }
   return text;
+}
+
+// 塊ごと比べるので、予約語のすぐ後に漢字・カタカナが続くときは予約語にしない
+function matchDigitWord(items: Item[], start: number): string | null {
+  for (const word of DIGIT_WORDS) {
+    const next = items.at(start + Array.from(word).length);
+    const continues = next !== undefined && next.kind === "char" && WORD_CHAR.test(next.char);
+    if (startsWith(items, start, word) && !continues) {
+      return word;
+    }
+  }
+  return null;
 }
 
 function matchKanaWord(items: Item[], start: number): string | null {

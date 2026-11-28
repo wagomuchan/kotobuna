@@ -1,23 +1,39 @@
-import type { TypedExpr, TypedProgram, TypedStatement } from "./checker.ts";
+import type { Type, TypedExpr, TypedProgram, TypedStatement, Variable } from "./checker.ts";
 
 const HEADERS = [
   "#include <stdint.h>",
   "#include <stdbool.h>",
   "#include <uchar.h>",
+  "#include <inttypes.h>",
   "#include <stdio.h>",
   "#include <stdlib.h>",
 ];
 
 // 変換した C に入れる小さな関数。使ったものだけを出す
 const RUNTIME = {
-  printString: `static void kb_print_string(const char *s)
+  kb_print_string: `static void kb_print_string(const char *s)
 {
     fputs(s, stdout);
     putchar('\\n');
 }`,
+  kb_print_int32: `static void kb_print_int32(int32_t x)
+{
+    printf("%" PRId32 "\\n", x);
+}`,
 };
 
 type RuntimeName = keyof typeof RUNTIME;
+
+const C_TYPES: Record<Type, string> = {
+  string: "const char *",
+  int32: "int32_t",
+};
+
+// 「表示」で使う関数。型ごとに違う
+const PRINTERS: Record<Type, RuntimeName> = {
+  string: "kb_print_string",
+  int32: "kb_print_int32",
+};
 
 class Emitter {
   private readonly fileName: string;
@@ -50,26 +66,53 @@ class Emitter {
 
   private emitStatement(statement: TypedStatement): string {
     switch (statement.kind) {
+      case "declare":
+        return `${C_TYPES[statement.variable.type]} ${cName(statement.variable)} = ${this.emitExpr(statement.value)};`;
+      case "assign":
+        return `${cName(statement.variable)} = ${this.emitExpr(statement.value)};`;
       case "print":
         return this.emitPrint(statement.value);
     }
   }
 
   private emitPrint(value: TypedExpr): string {
-    this.used.add("printString");
-    return `kb_print_string(${this.emitExpr(value)});`;
+    const printer = PRINTERS[value.type];
+    this.used.add(printer);
+    return `${printer}(${this.emitExpr(value)});`;
   }
 
   private emitExpr(expr: TypedExpr): string {
     switch (expr.kind) {
       case "string":
         return toCString(expr.value);
+      case "int":
+        return expr.value.toString();
+      case "variable":
+        return cName(expr.variable);
     }
   }
 }
 
 export function emit(program: TypedProgram, fileName: string): string {
   return new Emitter(fileName).emitProgram(program);
+}
+
+// C の名前に使える文字。日本語の名前は、なるべくそのまま C に残す
+const C_NAME_CHAR = /[A-Za-z0-9\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]/u;
+
+// 「りんごの数」→ v_りんごの数。使えない文字は _16進数_ に、_ は __ にして、名前どうしがぶつからないようにする
+function cName(variable: Variable): string {
+  let result = "v_";
+  for (const char of variable.name) {
+    if (char === "_") {
+      result += "__";
+    } else if (C_NAME_CHAR.test(char)) {
+      result += char;
+    } else {
+      result += `_${(char.codePointAt(0) ?? 0).toString(16)}_`;
+    }
+  }
+  return result;
 }
 
 // C の文字列リテラルにする。日本語は UTF-8 のまま入れる
