@@ -18,7 +18,7 @@ export interface CalcVerb {
 
 export const CALC_VERBS = new Map<string, CalcVerb>([
   [
-    "たす",
+    "足す",
     {
       op: "+",
       name: "足す",
@@ -30,7 +30,7 @@ export const CALC_VERBS = new Map<string, CalcVerb>([
     },
   ],
   [
-    "くわえる",
+    "加える",
     {
       op: "+",
       name: "加える",
@@ -39,7 +39,7 @@ export const CALC_VERBS = new Map<string, CalcVerb>([
     },
   ],
   [
-    "ひく",
+    "引く",
     {
       op: "-",
       name: "引く",
@@ -60,7 +60,7 @@ export const CALC_VERBS = new Map<string, CalcVerb>([
     },
   ],
   [
-    "わる",
+    "割る",
     {
       op: "÷",
       name: "割る",
@@ -69,7 +69,7 @@ export const CALC_VERBS = new Map<string, CalcVerb>([
     },
   ],
   [
-    "ふやす",
+    "増やす",
     {
       op: "+",
       name: "増やす",
@@ -78,7 +78,7 @@ export const CALC_VERBS = new Map<string, CalcVerb>([
     },
   ],
   [
-    "へらす",
+    "減らす",
     {
       op: "-",
       name: "減らす",
@@ -90,11 +90,11 @@ export const CALC_VERBS = new Map<string, CalcVerb>([
 
 // 「〜して」の形と、元の形
 export const TE_FORMS = new Map([
-  ["たして", "たす"],
-  ["くわえて", "くわえる"],
-  ["ひいて", "ひく"],
+  ["足して", "足す"],
+  ["加えて", "加える"],
+  ["引いて", "引く"],
   ["かけて", "かける"],
-  ["わって", "わる"],
+  ["割って", "割る"],
 ]);
 
 // 「割った余り」「和」のような、値になる言葉
@@ -132,7 +132,7 @@ export interface CompareWord {
 
 export const COMPARE_WORDS = new Map<string, CompareWord>([
   [
-    "ひとしい",
+    "等しい",
     {
       op: "=",
       example: "「a」が「b」と等しい",
@@ -143,7 +143,7 @@ export const COMPARE_WORDS = new Map<string, CompareWord>([
     },
   ],
   [
-    "ひとしくない",
+    "等しくない",
     {
       op: "≠",
       example: "「a」が「b」と等しくない",
@@ -153,12 +153,12 @@ export const COMPARE_WORDS = new Map<string, CompareWord>([
       ],
     },
   ],
-  ["おなじ", { op: "=", example: "「a」が「b」と同じ", patterns: [["が", "と"]] }],
-  ["ちがう", { op: "≠", example: "「a」が「b」と違う", patterns: [["が", "と"]] }],
+  ["同じ", { op: "=", example: "「a」が「b」と同じ", patterns: [["が", "と"]] }],
+  ["違う", { op: "≠", example: "「a」が「b」と違う", patterns: [["が", "と"]] }],
   ["でない", { op: "≠", example: "「a」が０でない", patterns: [["が", ""]] }],
-  ["おおきい", { op: ">", example: "「a」が０より大きい", patterns: [["が", "より"]] }],
-  ["ちいさい", { op: "<", example: "「a」が０より小さい", patterns: [["が", "より"]] }],
-  ["こえる", { op: ">", example: "「a」が０を超える", patterns: [["が", "を"]] }],
+  ["大きい", { op: ">", example: "「a」が０より大きい", patterns: [["が", "より"]] }],
+  ["小さい", { op: "<", example: "「a」が０より小さい", patterns: [["が", "より"]] }],
+  ["超える", { op: ">", example: "「a」が０を超える", patterns: [["が", "を"]] }],
   ["以上", { op: "≥", example: "「a」が０以上", patterns: [["が", ""]] }],
   ["以下", { op: "≤", example: "「a」が０以下", patterns: [["が", ""]] }],
   ["未満", { op: "<", example: "「a」が０未満", patterns: [["が", ""]] }],

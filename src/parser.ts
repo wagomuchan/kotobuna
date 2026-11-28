@@ -71,7 +71,7 @@ class BlockReader {
     if (isGrammar(first, "もし")) {
       return this.parseIf(line, indent);
     }
-    if (isGrammar(first, "ちがえば")) {
+    if (isGrammar(first, "違えば")) {
       throw new KotobunaError(`「${first.surface}」の前に、同じ深さの「もし」がありません`, first.pos);
     }
     this.index++;
@@ -86,7 +86,7 @@ class BlockReader {
     while (this.index < this.lines.length) {
       const next = this.lines[this.index];
       const head = next.tokens[0];
-      if (next.indent !== indent || !isGrammar(head, "ちがえば")) {
+      if (next.indent !== indent || !isGrammar(head, "違えば")) {
         break;
       }
       const second = next.tokens.at(1);
@@ -227,7 +227,7 @@ class LineParser {
           this.index++;
           return this.finishAssignment(pending, piped, value, next);
         }
-        if (isGrammar(next, "ふやす") || isGrammar(next, "へらす")) {
+        if (isGrammar(next, "増やす") || isGrammar(next, "減らす")) {
           pending.push({ particle: "", value, pos: value.pos });
           continue;
         }
@@ -591,7 +591,7 @@ class LineParser {
     if (token.text === "積") {
       return PRODUCT;
     }
-    if (isGrammar(token, "わった")) {
+    if (isGrammar(token, "割った")) {
       if (isGrammar(this.peek(), "とき")) {
         this.index++;
         if (!isGrammar(this.peek(), "の")) {
@@ -600,7 +600,7 @@ class LineParser {
         this.index++;
       }
       const head = this.peek();
-      if (head !== undefined && (isGrammar(head, "あまり") || (head.kind === "word" && head.text === "商"))) {
+      if (head !== undefined && (isGrammar(head, "余り") || (head.kind === "word" && head.text === "商"))) {
         this.index++;
         return head.text === "商" ? QUOTIENT : REMAINDER;
       }
@@ -763,7 +763,7 @@ function isNounStart(token: Token): boolean {
   if (token.kind === "word") {
     return token.text === "和" || token.text === "積" || token.text === "商";
   }
-  return isGrammar(token, "わった") || isGrammar(token, "あまり");
+  return isGrammar(token, "割った") || isGrammar(token, "余り");
 }
 
 function isConditionEnd(token: Token): boolean {

@@ -24,46 +24,81 @@ export interface Line {
 // 文字列を囲む記号。IME やエディタによって出るものが違うので、すべて同じに扱う
 const QUOTES = new Set(["\u201d", "\u201c", "\uff02", '"']);
 
-// ひらがなの言葉。一番長く一致するもので切る
+const WORD_CHAR = /[\p{Script=Han}\p{Script=Katakana}ー]/u;
+const HIRAGANA = /\p{Script=Hiragana}/u;
+const HIRAGANA_START = /^\p{Script=Hiragana}/u;
+const DIGIT = /[0-9]/;
+const SPACE = /^\s$/u;
+// 前の文字とまとめて変換する文字（濁点など）
+const COMBINING_MARK = /[\p{M}\uff9e\uff9f]/u;
+
+// ひらがなだけで書く言葉（助詞と予約語）
 const KANA_WORDS = [
   // 助詞
   "を", "の", "は", "に", "と", "から", "で", "が", "より",
   // 予約語
-  "にする", "とき", "もし", "なら", "ちがえば",
-  // 比べる
-  "ひとしい", "ひとしくない", "おなじ", "ちがう", "おおきい", "ちいさい", "こえる", "でない",
-  "かつ", "または", "もしくは",
-  // 計算
-  "たす", "たして", "くわえる", "くわえて", "ひく", "ひいて", "かける", "かけて",
-  "わる", "わって", "わった", "ふやす", "へらす", "あまり",
+  "にする", "とき", "もし", "なら", "でない", "かつ", "または", "もしくは",
 ];
 
-// 送り仮名のつく予約語と、ひらがなにそろえた形
-const OKURIGANA_WORDS = new Map([
-  ["足す", "たす"],
-  ["足して", "たして"],
-  ["加える", "くわえる"],
-  ["加えて", "くわえて"],
-  ["引く", "ひく"],
-  ["引いて", "ひいて"],
+// 漢字を含む予約語。書き方 → 言葉
+// ひらがなでも書けるのは、ふつうの日本語でもひらがなで書くことがある言葉だけ
+const RESERVED_WORDS = new Map([
+  ["足す", "足す"],
+  ["足して", "足して"],
+  ["加える", "加える"],
+  ["加えて", "加えて"],
+  ["引く", "引く"],
+  ["引いて", "引いて"],
+  ["かける", "かける"],
   ["掛ける", "かける"],
+  ["かけて", "かけて"],
   ["掛けて", "かけて"],
-  ["割る", "わる"],
-  ["割って", "わって"],
-  ["割った", "わった"],
-  ["増やす", "ふやす"],
-  ["減らす", "へらす"],
-  ["余り", "あまり"],
-  ["違えば", "ちがえば"],
-  ["等しい", "ひとしい"],
-  ["等しくない", "ひとしくない"],
-  ["同じ", "おなじ"],
-  ["違う", "ちがう"],
-  ["大きい", "おおきい"],
-  ["小さい", "ちいさい"],
-  ["超える", "こえる"],
+  ["割る", "割る"],
+  ["わる", "割る"],
+  ["割って", "割って"],
+  ["わって", "割って"],
+  ["割った", "割った"],
+  ["わった", "割った"],
+  ["増やす", "増やす"],
+  ["減らす", "減らす"],
+  ["余り", "余り"],
+  ["あまり", "余り"],
+  ["等しい", "等しい"],
+  ["等しくない", "等しくない"],
+  ["同じ", "同じ"],
+  ["違う", "違う"],
+  ["大きい", "大きい"],
+  ["小さい", "小さい"],
+  ["超える", "超える"],
+  ["こえる", "超える"],
   ["且つ", "かつ"],
   ["又は", "または"],
+  ["違えば", "違えば"],
+]);
+
+// ひらがなでは書けない予約語。ひらがなで書いてしまったときに、漢字の書き方を案内する
+const KANJI_ONLY_HINTS = new Map([
+  ["たす", "足す"],
+  ["たして", "足して"],
+  ["くわえる", "加える"],
+  ["くわえて", "加えて"],
+  ["ひく", "引く"],
+  ["ひいて", "引いて"],
+  ["ふやす", "増やす"],
+  ["へらす", "減らす"],
+  ["ひとしい", "等しい"],
+  ["ひとしくない", "等しくない"],
+  ["おなじ", "同じ"],
+  ["ちがう", "違う"],
+  ["おおきい", "大きい"],
+  ["ちいさい", "小さい"],
+  ["ちがえば", "違えば"],
+]);
+
+// ひらがなで始まる書き方（助詞と、「かける」「くり返す」のような予約語）
+const KANA_START_WORDS = new Map([
+  ...KANA_WORDS.map((word): [string, string] => [word, word]),
+  ...[...RESERVED_WORDS].filter(([surface]) => HIRAGANA_START.test(surface)),
 ]);
 
 // 数字で始まる予約語
@@ -96,13 +131,6 @@ const PAIR_SYMBOLS = new Map([
   ["<=", "≤"],
   [">=", "≥"],
 ]);
-
-const WORD_CHAR = /[\p{Script=Han}\p{Script=Katakana}ー]/u;
-const HIRAGANA = /\p{Script=Hiragana}/u;
-const DIGIT = /[0-9]/;
-const SPACE = /^\s$/u;
-// 前の文字とまとめて変換する文字（濁点など）
-const COMBINING_MARK = /[\p{M}\uff9e\uff9f]/u;
 
 // NFKC で変換したあとの 1 文字
 interface CharItem {
@@ -291,19 +319,19 @@ function readTokens(items: Item[], line: number): Token[] {
       if (okurigana === null) {
         tokens.push({ kind: "word", text: run, surface, pos });
       } else {
-        tokens.push({ kind: "grammar", text: OKURIGANA_WORDS.get(okurigana) ?? okurigana, surface, pos });
+        tokens.push({ kind: "grammar", text: RESERVED_WORDS.get(okurigana) ?? okurigana, surface, pos });
       }
       i += Array.from(surface).length;
       continue;
     }
 
     if (HIRAGANA.test(item.char)) {
-      const word = matchKanaWord(items, i);
-      if (word === null) {
+      const surface = matchKanaWord(items, i, pos);
+      if (surface === null) {
         throw new KotobunaError(`「${takeWhile(items, i, HIRAGANA)}」は知らない言葉です`, pos);
       }
-      tokens.push({ kind: "grammar", text: word, surface: word, pos });
-      i += Array.from(word).length;
+      tokens.push({ kind: "grammar", text: KANA_START_WORDS.get(surface) ?? surface, surface, pos });
+      i += Array.from(surface).length;
       continue;
     }
 
@@ -358,28 +386,40 @@ function matchDigitWord(items: Item[], start: number): string | null {
   return null;
 }
 
-// 「足す」のような送り仮名つきの予約語。漢字の部分は、塊と同じでないといけない
+// 「足す」のような送り仮名つきの予約語。先頭の漢字の部分は、塊と同じでないといけない
 function matchOkurigana(items: Item[], start: number, run: string): string | null {
-  let best: string | null = null;
-  for (const word of OKURIGANA_WORDS.keys()) {
-    const kanji = Array.from(word).filter((c) => WORD_CHAR.test(c));
-    if (!word.startsWith(run) || kanji.length !== Array.from(run).length) {
-      continue;
-    }
-    if (startsWith(items, start, word) && (best === null || word.length > best.length)) {
-      best = word;
-    }
-  }
-  return best;
+  const words = [...RESERVED_WORDS.keys()].filter((word) => leadingKanji(word) === run);
+  return longestMatch(items, start, words);
 }
 
-function matchKanaWord(items: Item[], start: number): string | null {
-  let best: string | null = null;
-  for (const word of KANA_WORDS) {
-    if (best !== null && word.length <= best.length) {
-      continue;
+function leadingKanji(word: string): string {
+  let result = "";
+  for (const char of word) {
+    if (!WORD_CHAR.test(char)) {
+      break;
     }
-    if (startsWith(items, start, word)) {
+    result += char;
+  }
+  return result;
+}
+
+// ひらがなで始まる言葉。ひらがなでは書けない予約語を書いていたら、漢字の書き方を案内する
+function matchKanaWord(items: Item[], start: number, pos: Position): string | null {
+  const word = longestMatch(items, start, [...KANA_START_WORDS.keys()]);
+  const hint = longestMatch(items, start, [...KANJI_ONLY_HINTS.keys()]);
+  if (hint !== null && (word === null || hint.length > word.length)) {
+    throw new KotobunaError(
+      `「${hint}」はひらがなでは書けません。「${KANJI_ONLY_HINTS.get(hint)}」と書いてください`,
+      pos,
+    );
+  }
+  return word;
+}
+
+function longestMatch(items: Item[], start: number, words: string[]): string | null {
+  let best: string | null = null;
+  for (const word of words) {
+    if ((best === null || word.length > best.length) && startsWith(items, start, word)) {
       best = word;
     }
   }
