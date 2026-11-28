@@ -182,13 +182,25 @@ const INT64_MAX = 9223372036854775807n;
 
 export function check(program: Program): { program: TypedProgram; warnings: KotobunaWarning[] } {
   const checker = new Checker();
-  return { program: checker.checkProgram(program), warnings: checker.warnings };
+  const typed = checker.checkProgram(program);
+  // 警告は、ソースの上から順に出す
+  const warnings = checker.warnings.toSorted((a, b) => a.pos.line - b.pos.line || a.pos.column - b.pos.column);
+  return { program: typed, warnings };
 }
+
+// 字下げの深さごとの変数。pos は作った場所（引数と、数えるための変数は null）
+interface ScopeEntry {
+  variable: Variable;
+  line: number;
+  pos: Position | null;
+}
+
+type Scope = Map<string, ScopeEntry>;
 
 class Checker {
   readonly warnings: KotobunaWarning[] = [];
   // 字下げの深さごとの変数。後ろほど内側
-  private scopes: Map<string, { variable: Variable; line: number }>[] = [new Map()];
+  private scopes: Scope[] = [new Map()];
   private loopDepth = 0; // いくつの繰り返しの中にいるか
   private readonly functions = new Map<string, FunctionInfo>();
   private currentFunction: FunctionInfo | null = null; // 今調べている関数。いちばん外では null
@@ -212,6 +224,7 @@ class Checker {
     for (; next < program.functions.length; next++) {
       functions.push(this.checkFunction(program.functions[next]));
     }
+    this.warnUnused(this.scopes[0]);
     return { functions, statements };
   }
 
@@ -256,11 +269,12 @@ class Checker {
       readonly: "parameter",
     }));
     const line = definition.namePos.line;
-    this.scopes = [new Map(params.map((variable) => [variable.name, { variable, line }]))];
+    this.scopes = [new Map(params.map((variable) => [variable.name, { variable, line, pos: null }]))];
     this.loopDepth = 0;
     this.currentFunction = info;
 
     const body = this.checkStatements(definition.body);
+    this.warnUnused(this.scopes[0]);
     const mayEndWithoutReturn = info.returnType !== null && !definitelyReturns(body);
     if (mayEndWithoutReturn) {
       this.warnings.push({
@@ -284,13 +298,14 @@ class Checker {
     statements: Statement[],
     counter: { variable: Variable; line: number } | null = null,
   ): TypedStatement[] {
-    const scope = new Map<string, { variable: Variable; line: number }>();
+    const scope: Scope = new Map();
     if (counter !== null) {
-      scope.set(counter.variable.name, counter);
+      scope.set(counter.variable.name, { ...counter, pos: null });
     }
     this.scopes.push(scope);
     const result = this.checkStatements(statements);
     this.scopes.pop();
+    this.warnUnused(scope);
     return result;
   }
 
@@ -352,7 +367,7 @@ class Checker {
     const variable: Variable = { name: statement.name, type, read: false, readonly: null };
     const value = this.checkValueFor(type, statement.value, `「${statement.name}」`);
     const line = statement.typePos.line;
-    this.addVariable(variable, line);
+    this.addVariable(variable, line, statement.namePos);
     return { kind: "declare", variable, value, line };
   }
 
@@ -368,7 +383,7 @@ class Checker {
     }
     const variable: Variable = { name: statement.name, type: { kind: "array", element }, read: false, readonly: null };
     const line = statement.size.pos.line;
-    this.addVariable(variable, line);
+    this.addVariable(variable, line, statement.namePos);
     return { kind: "declareArray", variable, size, value, line, pos: statement.size.pos };
   }
 
@@ -388,8 +403,17 @@ class Checker {
     }
   }
 
-  private addVariable(variable: Variable, line: number): void {
-    this.scopes[this.scopes.length - 1].set(variable.name, { variable, line });
+  private addVariable(variable: Variable, line: number, pos: Position): void {
+    this.scopes[this.scopes.length - 1].set(variable.name, { variable, line, pos });
+  }
+
+  // 作ったのに一度も値を読まなかった変数を知らせる（引数と、数えるための変数は知らせない）
+  private warnUnused(scope: Scope): void {
+    for (const { variable, pos } of scope.values()) {
+      if (pos !== null && !variable.read) {
+        this.warnings.push({ message: `「${variable.name}」を作りましたが、一度も使っていません`, pos });
+      }
+    }
   }
 
   private checkAssign(statement: AssignStatement): TypedStatement {
@@ -810,7 +834,7 @@ class Checker {
     return { value, type: value.type };
   }
 
-  private find(name: string): { variable: Variable; line: number } | undefined {
+  private find(name: string): ScopeEntry | undefined {
     for (let i = this.scopes.length - 1; i >= 0; i--) {
       const entry = this.scopes[i].get(name);
       if (entry !== undefined) {
