@@ -566,9 +566,9 @@ static void kb_fill_input_float64(kb_array_float64 array, int line, int column)
 }`,
 );
 
-// 文字列の表示。char32_t を UTF-8 にして出す
+// 文字列を書く（改行しない）。char32_t を UTF-8 にして出す
 define(
-  "kb_print_string",
+  "kb_write_string",
   ["kb_string"],
   `static void kb_put_utf8(char32_t c)
 {
@@ -589,12 +589,11 @@ define(
     }
 }
 
-static void kb_print_string(kb_string s)
+static void kb_write_string(kb_string s)
 {
     for (int32_t i = 0; i < s.length; i++) {
         kb_put_utf8(s.chars[i]);
     }
-    putchar('\\n');
 }`,
 );
 
@@ -679,39 +678,64 @@ static void kb_fill_input_string(kb_array_string array, int line, int column)
 }`,
 );
 
+// 値を書く（改行しない）。「表示」は、これを空白で区切って並べ、最後に改行する
 for (const t of INT_TYPES) {
   const { c, format } = INT_INFO[t];
   define(
-    `kb_print_${t}`,
+    `kb_write_${t}`,
     [],
-    `static void kb_print_${t}(${c} x)
+    `static void kb_write_${t}(${c} x)
 {
-    printf("%" ${format} "\\n", x);
+    printf("%" ${format}, x);
 }`,
   );
 }
 
 define(
-  "kb_print_float64",
+  "kb_write_float64",
   ["kb_format_float64"],
-  `static void kb_print_float64(double x)
+  `static void kb_write_float64(double x)
 {
     char text[64];
     kb_format_float64(x, text, sizeof text);
     fputs(text, stdout);
-    putchar('\\n');
 }`,
 );
 
 define(
-  "kb_print_bool",
+  "kb_write_bool",
   [],
-  `static void kb_print_bool(bool x)
+  `static void kb_write_bool(bool x)
 {
     fputs(x ? "真" : "偽", stdout);
-    putchar('\\n');
 }`,
 );
+
+// 一つだけ表示するときは、書いて改行する。配列は、要素を空白で区切って書く
+for (const [t, c] of ARRAY_ELEMENTS) {
+  define(
+    `kb_print_${t}`,
+    [`kb_write_${t}`],
+    `static void kb_print_${t}(${c} x)
+{
+    kb_write_${t}(x);
+    putchar('\\n');
+}`,
+  );
+  define(
+    `kb_write_array_${t}`,
+    [`kb_array_${t}`, `kb_write_${t}`],
+    `static void kb_write_array_${t}(kb_array_${t} array)
+{
+    for (int32_t i = 0; i < array.length; i++) {
+        if (i > 0) {
+            putchar(' ');
+        }
+        kb_write_${t}(array.items[i]);
+    }
+}`,
+  );
+}
 
 // 計算。あふれたときと 0 で割ったときは止める
 for (const t of INT_TYPES) {

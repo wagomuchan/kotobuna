@@ -277,11 +277,25 @@ class Emitter {
       }
       case "assign":
         return this.emitAssign(statement.target, statement.value);
-      case "print": {
-        const printer = requireRuntime("kb_print", scalarOf(statement.value.type));
-        return `${this.use(printer)}(${this.emitExpr(statement.value)});`;
-      }
+      case "print":
+        return this.emitPrint(statement.values);
     }
+  }
+
+  // 一つだけなら kb_print_〇〇。いくつかあるときや配列は、空白で区切って書いてから改行する
+  private emitPrint(values: TypedExpr[]): string {
+    const [first] = values;
+    if (values.length === 1 && typeof first.type === "string") {
+      return `${this.use(requireRuntime("kb_print", first.type))}(${this.emitExpr(first)});`;
+    }
+    const parts = values.map((value, i) => {
+      const writer =
+        typeof value.type === "string"
+          ? requireRuntime("kb_write", value.type)
+          : requireRuntime("kb_write_array", value.type.element);
+      return `${i > 0 ? "putchar(' '); " : ""}${this.use(writer)}(${this.emitExpr(value)});`;
+    });
+    return `${parts.join(" ")} putchar('\\n');`;
   }
 
   // 配列の要素に入れるときは、先に場所を確かめてから値を作る

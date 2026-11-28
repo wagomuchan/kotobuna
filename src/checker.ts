@@ -94,7 +94,7 @@ export type TypedStatement =
   | { kind: "declare"; variable: Variable; value: TypedExpr; line: number }
   | { kind: "declareArray"; variable: Variable; size: TypedExpr; value: TypedExpr | null; line: number; pos: Position }
   | { kind: "assign"; target: TypedTarget; value: TypedExpr; line: number }
-  | { kind: "print"; value: TypedExpr; line: number }
+  | { kind: "print"; values: TypedExpr[]; line: number } // 空白で区切って 1 行に表示する
   | { kind: "call"; call: TypedCall; line: number }
   | { kind: "evaluate"; value: TypedExpr; line: number } // 答えを使わない「変換」
   | { kind: "return"; value: TypedExpr | null; line: number }
@@ -549,32 +549,33 @@ class Checker {
     return { kind: "return", value: coerce(typed, info.returnType, value, label), line: pos.line };
   }
 
-  // 「表示」は「を」の場所を一つ持つ。「〜して」で渡された答えは、そこが空いていれば入る
+  // 「表示」は「を」の場所を一つ持ち、「と」でいくつでもつなげられる。「〜して」で渡された答えは「を」に入る
+  // 並べた順に、空白で区切って 1 行に表示する
   private checkPrint(statement: CallStatement): TypedStatement {
-    let target: Expr | null = null;
+    const targets: Expr[] = [];
+    let hasTarget = false;
     for (const arg of statement.args) {
-      if (arg.particle !== "を") {
+      if (arg.particle === "を") {
+        if (hasTarget) {
+          throw new KotobunaError("「表示」に「を」で渡すものが二つあります", arg.pos);
+        }
+        hasTarget = true;
+      } else if (arg.particle !== "と") {
         throw new KotobunaError(`「表示」に「${arg.particle}」で渡せるものはありません`, arg.pos);
       }
-      if (target !== null) {
-        throw new KotobunaError("「表示」に「を」で渡すものが二つあります", arg.pos);
-      }
-      target = arg.value;
+      targets.push(arg.value);
     }
     if (statement.piped !== null) {
-      if (target !== null) {
+      if (hasTarget) {
         throw new KotobunaError("「表示」の「を」の場所がもう埋まっているので、前の答えを入れる場所がありません", statement.pos);
       }
-      target = statement.piped;
+      targets.unshift(statement.piped);
+      hasTarget = true;
     }
-    if (target === null) {
+    if (!hasTarget) {
       throw new KotobunaError("「表示」には、表示するものを「を」で渡してください", statement.pos);
     }
-    const value = this.checkExpr(target);
-    if (typeof value.type !== "string") {
-      throw new KotobunaError("配列をそのまま表示する方法は、まだ決まっていません", target.pos);
-    }
-    return { kind: "print", value, line: statement.pos.line };
+    return { kind: "print", values: targets.map((target) => this.checkExpr(target)), line: statement.pos.line };
   }
 
   private checkIf(statement: IfStatement): TypedStatement {
