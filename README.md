@@ -105,7 +105,8 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 
 | 種類 | 予約語 |
 |---|---|
-| 制御 | もし、なら、違えば、繰り返す（くり返す、くりかえす）、間、抜ける、飛ばす、次へ、続ける、ずつ、増やしながら、減らしながら、返す、とは、にする |
+| 制御 | もし、なら、違えば、繰り返す（くり返す、くりかえす）、間、抜ける、飛ばす、次へ、続ける、ずつ、増やしながら、減らしながら、にする |
+| 関数 | とは、して、する、した、返す、終わる、答え、結果、値、配列 |
 | 計算 | 足す、加える、引く、かける（掛ける）、割る（わる）、増やす、減らす、余り（あまり） |
 | 比べる | 等しい、同じ、違う、大きい、小さい、超える（こえる）、以上、以下、未満、でない、かつ（且つ）、または（又は）、もしくは |
 | 助数詞 | 個、番目、回 |
@@ -320,6 +321,16 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 - 引数と戻り値の型は定義の文の中に書く
 - 助詞が引数の名前になる。「「値段」に「税率」をかける」と「「税率」を「値段」にかける」は同じ意味になる
 - 「〜して」で、結果を次の処理に渡せる
+- 関数が返した値は、「〜した答え」「〜した結果」「〜した値」で値として使える（「小数の「税込」は５００を税込計算した答え」）
+- 値を返さない関数は「〜するとは」で作る（「整数の「N」を順番表示するとは」）。呼ぶときは「５を順番表示」と書く
+- 関数を呼ぶとき、最後に「する」をつけてもつけなくてもよい（「５を順番表示する」「”a”を表示する」）
+- 引数に使える助詞は、を、に、と、から、で、まで、より。一つの関数の中で、同じ助詞は一度しか使えない。が・の・は は、ほかの決まりで使っているので使えない
+- 関数の中からは、関数の外で作った変数を使えない。使えるのは引数と、関数の中で作った変数だけ。定義の行を見れば、何を受け取って何を返すかが全部わかるようにするため
+- 引数は、関数の中では書き換えられない。配列も渡せる（「整数の配列の「A」」）が、中身も書き換えられない
+- 関数は、いちばん外（字下げしていないところ）でだけ作れる。定義の前でもあとでも呼べ、自分自身を呼ぶこと（再帰）もできる
+- 値を返す関数に、「返す」を通らずに終わる道があると、コンパイルのときに警告を出す（変換は続ける）。実際に「返す」を通らずに終わったら、実行中に日本語のエラーで止める
+- 値を返す関数を、答えを使わずに呼ぶと警告を出す。関数の中で表示しているかもしれないので、エラーにはしない
+- 値を返さない関数は、「終わる」で途中で終われる
 
 ## AI ボックス
 
@@ -385,6 +396,7 @@ Kotobuna では、次のお約束を守って使ってもらいます。
 
 - Kotobuna のエラーは日本語で出す。場所も「hello.kb の 3 行目 5 文字目：〜」のように日本語で示す。全角も半角も 1 文字と数える
 - 実行中のエラー（0 で割る、あふれ、範囲の外の読み書き）も、同じ形の日本語で出して止める
+- 警告は「hello.kb の 3 行目 5 文字目：警告：〜」の形で出す。警告のときは、変換はそのまま続ける
 - gcc のエラーは英語のまま出す。ただし変換した C に `#line` を入れ、行番号が Kotobuna のソースか固定ファイルを指すようにする。どちらを指すかで、人間の書いた部分と AI の書いた部分のどちらで起きたかがわかる
 - 型のチェックを Kotobuna 側で済ませ、AI が中身を書いた時点で gcc に通すことで、gcc のエラーが出る場面をできるだけ減らす
 
@@ -507,7 +519,7 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 - **Conditions**: 「もし 条件 なら」 followed by an indented block, with 「違えばもし」 (else if) and 「違えば」 (else). Comparisons use ＝ (equal; ＝ never assigns), ≠, ＜, ＞, ≦, ≧, plus two-character forms typable in full-width mode (＝＝, ！＝, ＜＝, ＞＝), or words such as 「A が B と等しい」, 「A が B」, 「A が B でない」, 「A が B より大きい」, 「A が B 以上」 and 「A が B 未満」. Conditions are joined with かつ and または; mixing them without parentheses is an error, and they are evaluated left to right, stopping as soon as the answer is known (like C's `&&` and `||`).
 - **Input and arrays**: using 入力 as a value reads one item from standard input, parsed according to the variable's type. Items are separated by spaces or newlines, as with C's scanf. If the input cannot be read at run time (nothing left, not a number, or out of range for the type), the program stops with a Japanese error pointing at that 入力 in the source. Full-width digits, signs and spaces in the input are read like half-width ones. 入力 may be used only when storing into a variable (「整数の「N」は入力」, 「「N」を入力にする」), so that the type and the order of reading are never unclear. 「２０００００個の整数の「A」」 declares a fixed-length array (all elements start at 0 unless a value is given with 「は」; the length may be a variable, fixed when the array is created; 「は入力」 reads one input item for each element; 「「A」の個数」, 「「A」の長さ」 or 「「A」のサイズ」 gives the length), and 「「A」の１番目」 accesses an element. Indexing starts at **1**, matching Japanese 「１番目」; out-of-range access stops with a Japanese error, and the compiler always tells AI that Kotobuna's n-th element is C's [n-1].
 - **Loops**: 「５回繰り返す」 (fixed count; 0 runs nothing, a negative count stops with an error), 「整数の「i」を１から「N」まで繰り返す」 (for; counts up by one including N, and runs nothing if the start is larger; 「〇ずつ増やしながら」 and 「〇ずつ減らしながら」 change the step, which must be 1 or more), 「〜間」 or 「〜の間」 (while), 抜ける (break, innermost loop) and 飛ばす, 次へ or 続ける (continue). The counting variable cannot be changed inside the loop. The count, start, end and step are evaluated once when the loop starts.
-- **Functions**: defined with 「〜とは」 ("… means …"). Argument and return types are written in the definition. Particles act as argument names, so argument order does not matter. 「〜して」 passes a result on to the next step.
+- **Functions**: defined with 「〜とは」 ("… means …"). Argument and return types are written in the definition. Particles (を, に, と, から, で, まで, より; each at most once) act as argument names, so argument order does not matter. 「〜して」 passes a result on to the next step, and 「〜した答え／結果／値」 uses it as a value. A function without a return value is defined with 「〜するとは」 and may end early with 終わる; a call may end with or without する. Functions are defined only at the top level, may be called before their definition and may recurse. Inside a function only its parameters and its own variables are visible, and parameters (including arrays) cannot be changed. A value-returning function that may end without 返す gets a warning, and stops with a Japanese error if that actually happens; calling such a function without using its result also gives a warning.
 
 ## AI boxes
 
@@ -539,6 +551,7 @@ No one can tell afterwards whether a text file was typed by a human or written b
 ## Compilation modes and errors
 
 - **Consultation mode** asks the human when AI is unsure; **silent mode** compiles only from the fixed file and the record, for automated builds.
+- Warnings are shown as 「hello.kb の 3 行目 5 文字目：警告：〜」 and compilation continues.
 - Kotobuna's own errors are in Japanese, and so is the location, e.g. 「hello.kb の 3 行目 5 文字目：〜」 (line 3, character 5; full-width and half-width characters each count as one). Runtime errors (division by zero, overflow, out-of-range access) are reported the same way. gcc errors are shown as they are, but `#line` directives make them point to the Kotobuna source or the fixed file, which also shows whether the error is in the human part or the AI part.
 
 ## Architecture
