@@ -20,7 +20,8 @@ import { KotobunaError, type KotobunaWarning, type Position } from "./error.ts";
 // 型チェックを済ませたあとの形。C の出力はこれだけを見る
 
 // 一つの値の型
-export type ScalarType = "string" | "int32" | "bool";
+export type IntType = "int32" | "int64";
+export type ScalarType = "string" | IntType | "bool";
 
 // 配列の型
 export interface ArrayType {
@@ -60,13 +61,13 @@ export interface TypedFunction {
 
 export type TypedExpr =
   | { kind: "string"; type: "string"; value: string }
-  | { kind: "int"; type: "int32"; value: bigint }
+  | { kind: "int"; type: IntType; value: bigint }
   | { kind: "variable"; type: Type; variable: Variable }
   | { kind: "index"; type: ScalarType; variable: Variable; index: TypedExpr; pos: Position }
   | { kind: "length"; type: "int32"; variable: Variable }
   | { kind: "call"; type: ScalarType; call: TypedCall }
-  | { kind: "binary"; type: "int32"; op: BinaryOperator; left: TypedExpr; right: TypedExpr; pos: Position }
-  | { kind: "negate"; type: "int32"; operand: TypedExpr; pos: Position }
+  | { kind: "binary"; type: IntType; op: BinaryOperator; left: TypedExpr; right: TypedExpr; pos: Position }
+  | { kind: "negate"; type: IntType; operand: TypedExpr; pos: Position }
   | { kind: "input"; type: ScalarType; pos: Position }
   | { kind: "compare"; type: "bool"; op: CompareOperator; left: TypedExpr; right: TypedExpr }
   | { kind: "logic"; type: "bool"; op: LogicOperator; left: TypedExpr; right: TypedExpr };
@@ -114,6 +115,7 @@ export interface TypedProgram {
 const SCALAR_LABELS: Record<ScalarType, string> = {
   string: "文字列",
   int32: "整数",
+  int64: "64ビット整数",
   bool: "真偽",
 };
 
@@ -128,6 +130,20 @@ function sameType(a: Type, b: Type): boolean {
   return a.element === b.element;
 }
 
+// from の値を to に入れられるか。整数は 64 ビット整数に自動でそろえる（逆はしない）
+function assignable(from: Type, to: Type): boolean {
+  return sameType(from, to) || (from === "int32" && to === "int64");
+}
+
+function isInt(type: Type): type is IntType {
+  return type === "int32" || type === "int64";
+}
+
+// 混ぜて計算したときの型。どちらかが 64 ビット整数なら 64 ビット整数
+function widerInt(a: IntType, b: IntType): IntType {
+  return a === "int64" || b === "int64" ? "int64" : "int32";
+}
+
 // 最初から用意されている言葉。自分で作る関数の名前には使えない
 const BUILTIN_NAMES = new Set([
   "表示", "入力", "和", "積", "商", "個数", "サイズ", "結果", "値", "配列", "間", "以上", "以下", "未満",
@@ -135,10 +151,15 @@ const BUILTIN_NAMES = new Set([
 ]);
 
 // 変数を作るときに書ける型
-const DECLARABLE_TYPES = new Map<string, ScalarType>([["整数", "int32"]]);
+const DECLARABLE_TYPES = new Map<string, ScalarType>([
+  ["整数", "int32"],
+  ["64ビット整数", "int64"],
+]);
 
 const INT32_MIN = -2147483648n;
 const INT32_MAX = 2147483647n;
+const INT64_MIN = -9223372036854775808n;
+const INT64_MAX = 9223372036854775807n;
 
 export function check(program: Program): { program: TypedProgram; warnings: KotobunaWarning[] } {
   const checker = new Checker();
@@ -458,7 +479,7 @@ class Checker {
       );
     }
     const typed = this.checkExpr(value);
-    if (!sameType(typed.type, info.returnType)) {
+    if (!assignable(typed.type, info.returnType)) {
       throw new KotobunaError(
         `「${info.name}」は${typeLabel(info.returnType)}を返す関数なので、${typeLabel(typed.type)}は返せません`,
         value.pos,
@@ -513,9 +534,14 @@ class Checker {
     this.rejectExisting(statement.name, statement.namePos);
 
     // 始め・終わり・〇ずつ は、数えるための変数を作る前に調べる
-    const from = this.checkInteger(statement.from, "始めの数は整数で書いてください");
-    const to = this.checkInteger(statement.to, "終わりの数は整数で書いてください");
-    const step = statement.step === null ? null : this.checkInteger(statement.step, "「ずつ」の数は整数で書いてください");
+    if (!isInt(type)) {
+      throw new KotobunaError("数えながら繰り返すときの変数は、整数か64ビット整数にしてください", statement.typePos);
+    }
+    const label = typeLabel(type);
+    const from = this.checkInteger(statement.from, `始めの数は${label}で書いてください`, type);
+    const to = this.checkInteger(statement.to, `終わりの数は${label}で書いてください`, type);
+    const step =
+      statement.step === null ? null : this.checkInteger(statement.step, `「ずつ」の数は${label}で書いてください`, type);
     const variable: Variable = { name: statement.name, type, read: false, readonly: "counter" };
     const line = statement.typePos.line;
     return {
@@ -546,7 +572,12 @@ class Checker {
       return { kind: "input", type, pos: expr.pos };
     }
     const value = this.checkExpr(expr);
-    if (!sameType(value.type, type)) {
+    if (!assignable(value.type, type)) {
+      // 「整数の「x」は３００００００００００」のような、整数に入らない数そのもの
+      if (value.kind === "int" && type === "int32") {
+        const direction = value.value > 0n ? "大き" : "小さ";
+        throw new KotobunaError(`${value.value} は${direction}すぎて整数に入りません`, expr.pos);
+      }
       throw new KotobunaError(`${name}は${typeLabel(type)}なので、${typeLabel(value.type)}は入れられません`, expr.pos);
     }
     return value;
@@ -596,16 +627,22 @@ class Checker {
         if (expr.operand.kind === "number") {
           return checkInt(-expr.operand.value, `-${expr.operand.text}`, expr.pos);
         }
-        return { kind: "negate", type: "int32", operand: this.checkNumber(expr.operand), pos: expr.pos };
-      case "binary":
+      {
+        const operand = this.checkNumber(expr.operand);
+        return { kind: "negate", type: operand.type, operand: operand.value, pos: expr.pos };
+      }
+      case "binary": {
+        const left = this.checkNumber(expr.left);
+        const right = this.checkNumber(expr.right);
         return {
           kind: "binary",
-          type: "int32",
+          type: widerInt(left.type, right.type),
           op: expr.op,
-          left: this.checkNumber(expr.left),
-          right: this.checkNumber(expr.right),
+          left: left.value,
+          right: right.value,
           pos: expr.opPos,
         };
+      }
       case "compare":
         return this.checkCompare(expr.op, expr.left, expr.right, expr.opPos);
       case "logic":
@@ -643,7 +680,7 @@ class Checker {
     if (typeof left.type !== "string" || typeof right.type !== "string") {
       throw new KotobunaError("配列をまるごと比べる方法は、まだ決まっていません", pos);
     }
-    if (left.type !== right.type) {
+    if (left.type !== right.type && !(isInt(left.type) && isInt(right.type))) {
       throw new KotobunaError(`${typeLabel(left.type)}と${typeLabel(right.type)}は比べられません`, pos);
     }
     if (left.type === "string" && op !== "=" && op !== "≠") {
@@ -660,21 +697,22 @@ class Checker {
     return value;
   }
 
-  private checkInteger(expr: Expr, message: string): TypedExpr {
+  // 回数・番号・個数など。整数でも 64 ビット整数でもよい。to を書いたときは、その型に入れられるものだけ
+  private checkInteger(expr: Expr, message: string, to: IntType = "int64"): TypedExpr {
     const value = this.checkExpr(expr);
-    if (value.type !== "int32") {
+    if (!isInt(value.type) || !assignable(value.type, to)) {
       throw new KotobunaError(message, expr.pos);
     }
     return value;
   }
 
-  // 計算に使う値。今は整数だけ
-  private checkNumber(expr: Expr): TypedExpr {
+  // 計算に使う値。今は整数と 64 ビット整数
+  private checkNumber(expr: Expr): { value: TypedExpr; type: IntType } {
     const value = this.checkExpr(expr);
-    if (value.type !== "int32") {
+    if (!isInt(value.type)) {
       throw new KotobunaError(`${typeLabel(value.type)}は計算に使えません`, expr.pos);
     }
-    return value;
+    return { value, type: value.type };
   }
 
   private find(name: string): { variable: Variable; line: number } | undefined {
@@ -719,12 +757,14 @@ function definitelyReturns(statements: TypedStatement[]): boolean {
   });
 }
 
+// 数そのもの。整数に入れば整数、入らなければ 64 ビット整数にする（整数は 64 ビット整数にもそろえられる）
 function checkInt(value: bigint, text: string, pos: Position): TypedExpr {
-  if (value > INT32_MAX) {
-    throw new KotobunaError(`${text} は大きすぎて整数に入りません`, pos);
+  if (value > INT64_MAX) {
+    throw new KotobunaError(`${text} は大きすぎて64ビット整数にも入りません`, pos);
   }
-  if (value < INT32_MIN) {
-    throw new KotobunaError(`${text} は小さすぎて整数に入りません`, pos);
+  if (value < INT64_MIN) {
+    throw new KotobunaError(`${text} は小さすぎて64ビット整数にも入りません`, pos);
   }
-  return { kind: "int", type: "int32", value };
+  const type: IntType = value >= INT32_MIN && value <= INT32_MAX ? "int32" : "int64";
+  return { kind: "int", type, value };
 }
