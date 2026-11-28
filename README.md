@@ -49,7 +49,7 @@ AI に任せる部分ほど、人間が約束を固めておくべきだと考�
 
 ＃ 難しいところは AI におまかせ
 整数の数を素数判定して真偽を返すとは
-　（ＡＩにおまかせ：数が素数なら真を返す）
+　（おまかせ：数が素数なら真を返す）
 　例：２なら真、１なら偽、０なら偽
 
 もし７を素数判定して真なら
@@ -101,7 +101,7 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
 | 制御 | もし、なら、違えば、繰り返す、間、返す、とは |
 | 型 | 整数、６４ビット整数、小数、真偽、文字 |
 | 値 | 真、偽 |
-| ボックス | ＡＩにおまかせ、例、時間 |
+| ボックス | おまかせ、例、時間 |
 
 「返す」のように漢字に送り仮名がつく予約語は、「漢字＋送り仮名」の形で一覧に登録して区別します。「表示」のような機能は予約語にせず、最初から用意された関数にします。
 
@@ -156,11 +156,11 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
 
 ### 書き方
 
-関数の本体を（ＡＩにおまかせ：…）にすると、その中身を AI が書きます。
+関数の本体を（おまかせ：…）にすると、その中身を AI が書きます。「おまかせ」はひらがなだけなので、全角モードのまま変換せずに打てます。
 
 ```
 整数の数を素数判定して真偽を返すとは
-　（ＡＩにおまかせ：数が素数なら真を返す）
+　（おまかせ：数が素数なら真を返す）
 　例：２なら真、１なら偽、０なら偽
 　時間：１０秒
 ```
@@ -234,7 +234,6 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
 - 配列と入力の書き方
 - 繰り返しの書き方の細部
 - ファイルの拡張子、固定ファイルと記録の形式
-- 「ＡＩにおまかせ」は英字の ＡＩ を含むため、ローマ字入力の全角モードでは「あい」になってしまう。全角モードだけで打てる書き方に見直す
 - 文字列の型（第二版）
 
 ## 名前の由来
@@ -278,7 +277,7 @@ The parts written by humans and the parts written by AI are stored in separate f
 
 ＃ Leave the hard part to AI
 整数の数を素数判定して真偽を返すとは
-　（ＡＩにおまかせ：数が素数なら真を返す）
+　（おまかせ：数が素数なら真を返す）
 　例：２なら真、１なら偽、０なら偽
 
 もし７を素数判定して真なら
@@ -301,7 +300,7 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 
 - **Input**: Full-width and half-width digits and symbols are treated as the same (Unicode NFKC normalization). Indentation uses full-width spaces. Strings are enclosed in 「」.
 - **Tokenizing**: A run of kanji, katakana and digits is one name. Hiragana is split by longest match against particles and reserved words. Names must be separated by particles. Hiragana-only names are not allowed.
-- **Reserved words**: kept to a minimum — control (もし, なら, 違えば, 繰り返す, 間, 返す, とは), types (整数, ６４ビット整数, 小数, 真偽, 文字), values (真, 偽), and AI box words (ＡＩにおまかせ, 例, 時間). Features like 表示 (print) are built-in functions, not reserved words.
+- **Reserved words**: kept to a minimum — control (もし, なら, 違えば, 繰り返す, 間, 返す, とは), types (整数, ６４ビット整数, 小数, 真偽, 文字), values (真, 偽), and AI box words (おまかせ, 例, 時間). Features like 表示 (print) are built-in functions, not reserved words.
 - **Comments**: `＃` for a line, and lines of `＃＃＃` to enclose a block. Comments are for humans and are never sent to AI.
 - **Types**: strict and fixed-width — 整数 = `int32_t`, ６４ビット整数 = `int64_t`, 小数 = `double`, 真偽 = `bool`, 文字 = `char32_t` (holds one Japanese character). Unsigned integers are left out of the first version because they invite mistakes.
 - **Strings**: version 1 supports only string literals; version 2 adds a string type whose length is always counted in characters.
@@ -309,7 +308,7 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 
 ## AI boxes
 
-- Writing （ＡＩにおまかせ：…） as a function body lets AI write it.
+- Writing （おまかせ：…） as a function body lets AI write it. *Omakase* means "leaving it to someone"; being all hiragana, it can be typed in full-width mode without any conversion.
 - AI writes only the body, in C. The function's name, parameters and return type come from the human's definition and cannot be changed by AI.
 - Inside a box, only computation is allowed. `#include` and calls to external functions are rejected by the compiler.
 - Examples written after 「例：」 are run against the AI-written body. Runs time out after 2 seconds by default; a human can extend this per box with 「時間：」. A wrong answer and a timeout are reported separately.
@@ -348,7 +347,6 @@ Solving competitive-programming-style problems that use only standard input and 
 - How to write variable types, arrays and input
 - Details of loops
 - File extensions and the formats of the fixed file and the record
-- 「ＡＩにおまかせ」 contains the Latin letters ＡＩ, which romaji input turns into 「あい」 in full-width mode; the box syntax needs to be revised so it can be typed in full-width mode alone
 - A string type (version 2)
 
 ## Name
