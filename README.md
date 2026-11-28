@@ -283,6 +283,7 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
          手元の gcc / clang ←―――――― C のコード
 ```
 
+- **ソースファイル**：拡張子は `.kb`
 - **使う人**：C 言語を使える人。gcc か clang が入っている前提
 - **コマンド**：npm で配布する小さなコマンド。ソースをサーバーに送り、C のコードを受け取って手元でビルドする
 - **サーバー**：Cloudflare Workers。AI の API キーはサーバーだけが持ち、回数制限をかける
@@ -305,8 +306,16 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
 
 ## まだ決まっていないこと
 
-- ファイルの拡張子、固定ファイルと記録の形式
+- 固定ファイルと記録の形式
 - 文字列の型（第二版）
+
+## 開発体制
+
+ことぶなは人間と AI の分担を明示する言語なので、ことぶな自身の作り方も明記しておきます。
+
+- **設計**：作者（wagomuchan）が Claude と話し合い、作者が決めています
+- **この README**：話し合って決めた内容を、Claude がまとめています
+- **コンパイラ本体**：作者と Claude Code で一緒に作ります。Claude が関わったコミットには `Co-Authored-By` を残します
 
 ## 名前の由来
 
@@ -418,6 +427,7 @@ No one can tell afterwards whether a text file was typed by a human or written b
 
 ## Architecture
 
+- Source files use the `.kb` extension.
 - Users are expected to know C and have gcc or clang installed.
 - A small command distributed via npm sends the source to a server and builds the returned C code locally.
 - The server runs on Cloudflare Workers, converts Kotobuna to C and calls AI (Claude API). Only the server holds the API key, and requests are rate-limited.
@@ -436,8 +446,16 @@ Solving competitive-programming-style problems that use only standard input and 
 
 ## Open questions
 
-- File extensions and the formats of the fixed file and the record
+- The formats of the fixed file and the record
 - A string type (version 2)
+
+## How Kotobuna itself is built
+
+Since Kotobuna is about making the division of work between human and AI explicit, here is how Kotobuna itself is made.
+
+- **Design**: decided by the author (wagomuchan) through discussions with Claude.
+- **This README**: Claude writes up what was decided in those discussions.
+- **Compiler**: built by the author together with Claude Code. Commits Claude worked on carry a `Co-Authored-By` line.
 
 ## Name
 
