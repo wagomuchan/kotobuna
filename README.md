@@ -85,7 +85,7 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 - 字下げは全角スペースで行う。一段につき全角スペース一つ。半角スペースやタブで字下げするとエラーにする（見た目が同じなのに深さが違う、ということが起きないように）
 - 「、」と「。」は書いてもよいが、意味は持たない（書いても書かなくても同じ）。「。」は行の終わりにだけ書ける
 - 変数の名前は「」で囲む
-- 文字列は ” で囲む。IME によって出る「”」「＂」や、エディタが直した「“」「”」は、すべて同じ記号として読む。文字列の中で ” を使うときは「￥”」と書く
+- 文字列は ” で囲む。IME によって出る「”」「＂」や、エディタが直した「“」「”」は、すべて同じ記号として読む。文字列の中で ” を使うときは「￥”」と書く。￥ は全角の「￥」、半角の「¥」、「\」のどれでもよい。「￥￥」は ￥ 一つになる。ほかの ￥ は、そのまま ￥ として残る
 
 ### 単語の切り方
 
@@ -528,7 +528,7 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 
 ## Language design
 
-- **Input**: Full-width and half-width letters, digits and symbols are treated as the same (Unicode NFKC normalization). This also applies inside variable names, so 「Ｎ」 and 「N」 are the same name (upper and lower case are still distinct). The contents of strings are kept exactly as written. Indentation uses one full-width space per level; indenting with half-width spaces or tabs is an error. 「、」 and 「。」 may be written but carry no meaning; 「。」 may appear only at the end of a line. Variable names are enclosed in 「」. Strings are enclosed in ” (all variants such as ＂, “ and ” are treated as the same; write ￥” for a quote inside a string).
+- **Input**: Full-width and half-width letters, digits and symbols are treated as the same (Unicode NFKC normalization). This also applies inside variable names, so 「Ｎ」 and 「N」 are the same name (upper and lower case are still distinct). The contents of strings are kept exactly as written. Indentation uses one full-width space per level; indenting with half-width spaces or tabs is an error. 「、」 and 「。」 may be written but carry no meaning; 「。」 may appear only at the end of a line. Variable names are enclosed in 「」. Strings are enclosed in ” (all variants such as ＂, “ and ” are treated as the same; write ￥” for a quote inside a string and ￥￥ for ￥ itself; ￥, ¥ and \ all work, and any other ￥ is kept as it is).
 - **Tokenizing**: Anything in 「」 is a variable name and may contain any characters, including hiragana. A bare run of kanji and katakana is a function name, a type or a reserved word; function names are not enclosed. 個, 番目 and 回 right after a number are counters. Hiragana is split by longest match against particles and reserved words. A reserved word with kanji may also be written in hiragana only when ordinary Japanese also writes it that way (currently かける, わる, あまり, こえる, くり返す／くりかえす, かつ and または).
 - **Reserved words**: kept to a minimum — control (もし, なら, 違えば, 繰り返す, 間, 抜ける, 飛ばす, 次へ, 続ける, ずつ, 増やしながら, 減らしながら, にする), functions (とは, して, する, した, 返す, 終わる, 答え, 結果, 値, 配列), arithmetic (足す, 加える, 引く, かける, 割る, 増やす, 減らす, 余り), comparison (等しい, 同じ, 違う, 大きい, 小さい, 超える, 以上, 以下, 未満, でない, ではない, かつ, または, もしくは), counters (個, 番目, 回), types (整数, ６４ビット整数, 小数, 真偽, 文字列), values (真, 偽), and AI box words (おまかせ, 例, 時間). Features like 表示 (print), 入力 (input), 和・積・商 (sum, product, quotient) and 個数・長さ・サイズ (length of an array) are built-in, not reserved words.
 - **Comments**: `＃` for a line, and lines of `＃＃＃` to enclose a block. Comments are for humans and are never sent to AI.
