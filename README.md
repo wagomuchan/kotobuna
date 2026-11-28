@@ -83,6 +83,7 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 - ” で囲んだ文字列の中は変換せず、書いたとおりに残す
 - ＋－％＝＜＞ はそのまま使え、× と ÷ も使える。計算は「足す」「引く」「かける」「割る」「割った余り」のように言葉でも書ける
 - 字下げは全角スペースで行う
+- 「、」と「。」は書いてもよいが、意味は持たない（書いても書かなくても同じ）。「。」は行の終わりにだけ書ける
 - 変数の名前は「」で囲む
 - 文字列は ” で囲む。IME によって出る「”」「＂」や、エディタが直した「“」「”」は、すべて同じ記号として読む。文字列の中で ” を使うときは「￥”」と書く
 
@@ -430,7 +431,7 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 
 ## Language design
 
-- **Input**: Full-width and half-width letters, digits and symbols are treated as the same (Unicode NFKC normalization). This also applies inside variable names, so 「Ｎ」 and 「N」 are the same name (upper and lower case are still distinct). The contents of strings are kept exactly as written. Indentation uses full-width spaces. Variable names are enclosed in 「」. Strings are enclosed in ” (all variants such as ＂, “ and ” are treated as the same; write ￥” for a quote inside a string).
+- **Input**: Full-width and half-width letters, digits and symbols are treated as the same (Unicode NFKC normalization). This also applies inside variable names, so 「Ｎ」 and 「N」 are the same name (upper and lower case are still distinct). The contents of strings are kept exactly as written. Indentation uses full-width spaces. 「、」 and 「。」 may be written but carry no meaning; 「。」 may appear only at the end of a line. Variable names are enclosed in 「」. Strings are enclosed in ” (all variants such as ＂, “ and ” are treated as the same; write ￥” for a quote inside a string).
 - **Tokenizing**: Anything in 「」 is a variable name and may contain any characters, including hiragana. A bare run of kanji and katakana is a function name, a type or a reserved word; function names are not enclosed. 個, 番目 and 回 right after a number are counters. Hiragana is split by longest match against particles and reserved words.
 - **Reserved words**: kept to a minimum — control (もし, なら, 違えば, 繰り返す, 間, 抜ける, 返す, とは, にする), arithmetic (足す, 加える, 引く, かける, 割る, 増やす, 減らす, 余り, also in hiragana), counters (個, 番目, 回), types (整数, ６４ビット整数, 小数, 真偽, 文字), values (真, 偽), and AI box words (おまかせ, 例, 時間). Features like 表示 (print), 入力 (input) and 和・積・商 (sum, product, quotient) are built-in, not reserved words.
 - **Comments**: `＃` for a line, and lines of `＃＃＃` to enclose a block. Comments are for humans and are never sent to AI.
