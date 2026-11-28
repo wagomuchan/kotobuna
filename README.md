@@ -79,7 +79,8 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
 
 ### 文字と入力
 
-- 全角と半角の数字・記号は同じものとして読む（Unicode の NFKC 正規化）
+- 全角と半角の英数字・記号は同じものとして読む（Unicode の NFKC 正規化）。「」で囲んだ名前の中も同じように読むので、「Ｎ」と「N」は同じ名前になる。大文字と小文字は区別する
+- ” で囲んだ文字列の中は変換せず、書いたとおりに残す
 - ＋－＝＜＞ はそのまま使え、× と ÷ の代わりに「かける」「わる」とも書ける
 - 字下げは全角スペースで行う
 - 変数の名前は「」で囲む
@@ -151,6 +152,15 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
 
 - 最初に値を入れるときは「型の「名前」は値」と書く
 - 書き換えるときは「「名前」を値にする」と書く
+
+### 表示
+
+```
+”こんにちは”を表示
+”さようなら”を表示
+```
+
+- 「表示」は、値を表示したあとに改行する
 
 ### 計算と書き換え
 
@@ -271,7 +281,7 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
 
 ## エラー
 
-- ことぶなのエラーは日本語で出す
+- ことぶなのエラーは日本語で出す。場所も「hello.kb の 3 行目 5 文字目：〜」のように日本語で示す。全角も半角も 1 文字と数える
 - gcc のエラーは英語のまま出す。ただし変換した C に `#line` を入れ、行番号がことぶなのソースか固定ファイルを指すようにする。どちらを指すかで、人間の書いた部分と AI の書いた部分のどちらで起きたかがわかる
 - 型のチェックをことぶな側で済ませ、AI が中身を書いた時点で gcc に通すことで、gcc のエラーが出る場面をできるだけ減らす
 
@@ -381,13 +391,14 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 
 ## Language design
 
-- **Input**: Full-width and half-width digits and symbols are treated as the same (Unicode NFKC normalization). Indentation uses full-width spaces. Variable names are enclosed in 「」. Strings are enclosed in ” (all variants such as ＂, “ and ” are treated as the same; write ￥” for a quote inside a string).
+- **Input**: Full-width and half-width letters, digits and symbols are treated as the same (Unicode NFKC normalization). This also applies inside variable names, so 「Ｎ」 and 「N」 are the same name (upper and lower case are still distinct). The contents of strings are kept exactly as written. Indentation uses full-width spaces. Variable names are enclosed in 「」. Strings are enclosed in ” (all variants such as ＂, “ and ” are treated as the same; write ￥” for a quote inside a string).
 - **Tokenizing**: Anything in 「」 is a variable name and may contain any characters, including hiragana. A bare run of kanji and katakana is a function name, a type or a reserved word; function names are not enclosed. 個, 番目 and 回 right after a number are counters. Hiragana is split by longest match against particles and reserved words.
 - **Reserved words**: kept to a minimum — control (もし, なら, 違えば, 繰り返す, 間, 抜ける, 返す, とは, にする), counters (個, 番目, 回), types (整数, ６４ビット整数, 小数, 真偽, 文字), values (真, 偽), and AI box words (おまかせ, 例, 時間). Features like 表示 (print) and 入力 (input) are built-in, not reserved words.
 - **Comments**: `＃` for a line, and lines of `＃＃＃` to enclose a block. Comments are for humans and are never sent to AI.
 - **Types**: strict and fixed-width — 整数 = `int32_t`, ６４ビット整数 = `int64_t`, 小数 = `double`, 真偽 = `bool`, 文字 = `char32_t` (holds one Japanese character). Unsigned integers are left out of the first version because they invite mistakes.
 - **Strings**: version 1 supports only string literals; version 2 adds a string type whose length is always counted in characters.
 - **Variables**: declared as 「型の「名前」は値」 (e.g. 整数の「個数」は３) and reassigned with 「「名前」を値にする」.
+- **Printing**: 表示 prints a value followed by a newline.
 - **Mutation vs. expression**: a line ending in the plain form of a verb (「「合計」に２をかける」) updates the variable; the て-form (「かけて」) passes the result on.
 - **Input and arrays**: using 入力 as a value reads one item from standard input, parsed according to the variable's type. 「２０００００個の整数の「A」」 declares a fixed-length array, and 「「A」の１番目」 accesses an element. Indexing starts at **1**, matching Japanese 「１番目」; out-of-range access stops with a Japanese error, and the compiler always tells AI that Kotobuna's n-th element is C's [n-1].
 - **Loops**: 「５回繰り返す」 (fixed count), 「整数の「i」を１から「N」まで繰り返す」 (for), 「〜の間」 (while), and 抜ける (break).
@@ -423,7 +434,7 @@ No one can tell afterwards whether a text file was typed by a human or written b
 ## Compilation modes and errors
 
 - **Consultation mode** asks the human when AI is unsure; **silent mode** compiles only from the fixed file and the record, for automated builds.
-- Kotobuna's own errors are in Japanese. gcc errors are shown as they are, but `#line` directives make them point to the Kotobuna source or the fixed file, which also shows whether the error is in the human part or the AI part.
+- Kotobuna's own errors are in Japanese, and so is the location, e.g. 「hello.kb の 3 行目 5 文字目：〜」 (line 3, character 5; full-width and half-width characters each count as one). gcc errors are shown as they are, but `#line` directives make them point to the Kotobuna source or the fixed file, which also shows whether the error is in the human part or the AI part.
 
 ## Architecture
 
