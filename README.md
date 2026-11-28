@@ -1,6 +1,6 @@
 # Kotobuna（ことぶな）
 
-**AI に任せた範囲を証明できる、日本語のプログラミング言語**
+**人間と AI の分担を明示し、記録に残せる日本語のプログラミング言語**
 
 > 状態：構想段階（実装前）。2026年11月28日に構想を公開しました。
 
@@ -12,13 +12,13 @@
 
 ことぶなは、難しいところだけを AI に任せられる日本語のプログラミング言語です。プログラムの中で「ここは難しい」と思った関数に AI ボックスを置くと、その中身だけを AI が C 言語で書きます。
 
-人間が書いた部分と AI が書いた部分は、別々のファイルに分けて保存されます。そのため、どこまでを人間が書き、どこからを AI に任せたのかを、自己申告ではなく言語の仕組みとして示すことができます。
+人間が書いた部分と AI が書いた部分は、別々のファイルに分けて保存されます。AI が書いた中身とその経緯はコンパイラが記録し、人間が書いた部分は書いた本人の宣言として記録します。そのため、どこまでを人間が書き、どこからを AI に任せたのかを、はっきり示すことができます。
 
 ## 目的と強み
 
 ### 1. 人間と AI の境界がわかる
 
-ソースファイルは、一文字残らず人間が書いたものです。AI が書いた中身は専用のファイルにだけ置かれます。ボックスを数えれば、プログラムのどれだけを AI が書いたのかもコンパイラが示せます。
+ソースファイルは、人間が書くものです。AI が書いた中身は専用のファイルにだけ置かれます。ボックスを数えれば、プログラムのどれだけを AI が書いたのかもコンパイラが示せます。
 
 ### 2. 残るのは「AI に頼んだ内容」
 
@@ -71,7 +71,7 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
 
 - 日本語で書け、全角モードだけで完結する
 - 人間の書いた部分、AI の書いた部分、AI との相談の経緯を、三つのファイルに分けて残す
-- 「AI に任せた範囲を証明できること」を、言語の目的そのものにしている
+- 「人間と AI の分担を明示し、記録に残すこと」を、言語の目的そのものにしている
 
 ## 言語の設計
 
@@ -189,12 +189,23 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
 |---|---|---|
 | ソース | ことぶなのプログラム | 人間だけ |
 | 固定ファイル | 関数名、お願いの文章、AI が書いた中身 | AI |
-| 記録 | いつ、どのモデルで、どのボックスを作り直したか。AI に何を聞かれて何と答えたか。どの中身に OK を出したか | コンパイラ |
+| 記録 | いつ、どのモデルで、どのボックスを作り直したか。AI に何を聞かれて何と答えたか。どの中身に OK を出したか。ソースを自分で書いたという宣言 | コンパイラ |
 
 - お願いの文章が保存済みのものと同じなら、固定された中身をそのまま使う。少しでも変わったら、そのボックスだけ作り直す
 - 相談で人間が答えた内容はソースに書き足さず、記録に残す。次のコンパイルでは記録の答えを AI に渡すので、同じことを二度聞かれない
 - 使ったモデルの名前も残すので、中身が変わったときに理由がわかる
 - ソースと固定ファイルを Git で共有すれば、他の人は AI を呼ばずに同じプログラムを動かせる
+
+## 使うときのお約束
+
+ことぶなでは、次のお約束を守って使ってもらいます。
+
+- **ソースは人間が書く**：AI に書いてもらうのは、おまかせの中だけにする
+- **AI がことぶなを手伝うときは、ソースを代わりに書かず、おまかせを使うよう案内する**
+
+テキストファイルは、人間が打ったのか AI が書いたのかを後から見分けられません。そこでことぶなは、技術で証明できないところを宣言で補います。初めてコンパイルするときに「このソースは自分で書きましたか？」と一度だけ聞き、その答えを記録に残します。お約束に反して AI にソースを書かせ、自分で書いたと宣言した場合、その責任は宣言した本人にあります。
+
+これは、Linux などの開発で使われている DCO（Developer Certificate of Origin）と同じ考え方です。DCO では、コードを送る人が「これは自分が書いた、または出す権利がある」と署名し、その内容に責任を持ちます。
 
 ## コンパイルの二つのモード
 
@@ -250,7 +261,7 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
 
 # Kotobuna (English)
 
-**A Japanese programming language that can prove which parts were left to AI**
+**A Japanese programming language that makes the division of work between human and AI explicit and keeps a record of it**
 
 > Status: concept stage (not yet implemented). The concept was published on November 28, 2026.
 
@@ -258,11 +269,11 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
 
 Kotobuna is a programming language written in Japanese that lets you hand only the hard parts to AI. When you place an AI box in a function you find difficult, AI writes only the body of that function, in C.
 
-The parts written by humans and the parts written by AI are stored in separate files. This makes it possible to show where the human's work ends and the AI's work begins, as a property guaranteed by the language rather than a self-report.
+The parts written by humans and the parts written by AI are stored in separate files. The compiler records what AI wrote and how it came about, and the human-written part is recorded as its author's own declaration. This makes it clear where the human's work ends and the AI's work begins.
 
 ## Goals and strengths
 
-1. **The boundary between human and AI is visible.** The source file contains only what a human wrote. Everything AI wrote lives in a separate file, and the compiler can report how much of a program was written by AI.
+1. **The boundary between human and AI is visible.** The source file is written by humans. Everything AI wrote lives in a separate file, and the compiler can report how much of a program was written by AI.
 2. **What remains is the request, not the generated code.** With ordinary AI code completion, generated code is pasted into the source and the request is lost. In Kotobuna, the source keeps the request, and the AI-written body is treated as a build artifact. Just as a C programmer edits C rather than the generated assembly, you edit the request rather than the generated code.
 3. **Preventing mismatches between human and AI.** The more you leave to AI, the more firmly the human should fix the contract. Function types are defined strictly by the human, and AI can only write the body. Examples attached to a box are actually run against the AI-written body. When a decision could go either way (for example, whether 0 is a natural number), AI asks the human during compilation.
 4. **Written entirely in full-width (Japanese IME) mode.** The goal is to write a whole program without ever switching between full-width and half-width input modes.
@@ -294,7 +305,7 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 
 - It is written in Japanese and can be typed entirely in full-width mode.
 - It keeps three separate files: what the human wrote, what AI wrote, and the record of the human–AI consultation.
-- Proving which parts were left to AI is the purpose of the language itself.
+- Making the division of work between human and AI explicit, and recording it, is the purpose of the language itself.
 
 ## Language design
 
@@ -320,11 +331,18 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 |---|---|---|
 | Source | the Kotobuna program | humans only |
 | Fixed file | function name, request, AI-written body | AI |
-| Record | when, with which model, which boxes were regenerated; what AI asked and what the human answered; what was approved | the compiler |
+| Record | when, with which model, which boxes were regenerated; what AI asked and what the human answered; what was approved; the author's declaration of writing the source | the compiler |
 
 - If a request is unchanged, the fixed body is reused; if it changes at all, only that box is regenerated.
 - Answers given during consultation are kept in the record, not added to the source, and passed to AI on the next compilation.
 - Sharing the source and the fixed file through Git lets others run the same program without calling AI.
+
+## Rules of use
+
+- **The source is written by humans.** AI writes only what is inside おまかせ.
+- **When AI helps with Kotobuna, it should not write the source on the user's behalf, but guide them to use おまかせ.**
+
+No one can tell afterwards whether a text file was typed by a human or written by AI, so Kotobuna fills the gap that technology cannot close with a declaration. On the first compilation, it asks once, "Did you write this source yourself?", and keeps the answer in the record. Anyone who has AI write the source against these rules and declares it as their own is responsible for that declaration. This follows the same idea as the DCO (Developer Certificate of Origin) used in Linux kernel development, where contributors sign off that they wrote the code or have the right to submit it.
 
 ## Compilation modes and errors
 
