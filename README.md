@@ -156,7 +156,7 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 
 - 最初に値を入れるときは「型の「名前」は値」と書く
 - 書き換えるときは「「名前」を値にする」と書く
-- 値を入れずに変数を作ることはできない。最初の値を必ず書く
+- 値を入れずに変数を作ることはできない。最初の値を必ず書く（配列は別。「入力と配列」を参照）
 - 「もし」などの字下げした中で作った変数は、その中だけで使える（C と同じ）。中に入らなかったときに、値のない変数ができないようにするため
 - 外にある変数と同じ名前の変数は作れない。どちらの変数のことか取り違えないようにするため。別々の字下げの中で同じ名前を作るのはかまわない
 
@@ -272,6 +272,8 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 - 入力でも、全角の数字・符号・スペースは半角と同じものとして読む
 - 「入力」は、変数に入れるとき（「整数の「N」は入力」「「N」を入力にする」）だけ書ける。何として読むか、どの順番で読むかで迷わないようにするため
 - 「〇個の型の「名前」」で、長さの決まった配列を作る
+- 配列は、値を書かなければ全部 0 で始まる。「５個の整数の「A」は３」のように値を書けば、全部その値で始まる
+- 個数は変数でも書ける（「「N」個の整数の「A」」）。実行したときに個数が決まり、そのあとは変わらない。個数が 0 なら空の配列になり、マイナスなら実行中に日本語のエラーで止める
 - 「「A」の１番目」で要素を取り出す。番号は日本語の「１番目」に合わせて **1 から数える**
 - 範囲の外を読み書きしたら、日本語のエラーで止める
 - おまかせに配列を渡すときは、「Kotobuna の n 番目は C の [n-1]」とコンパイラが必ず AI に伝える
@@ -501,7 +503,7 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 - **Arithmetic**: ＋, －, ×, ÷ and ％ (remainder) follow the order of school arithmetic, with parentheses first. Arithmetic can also be written in words, and many phrasings are accepted: 「A に B を足す／加える」, 「A から B を引く」, 「A に B をかける」, 「A を B で割る」, 「A を B 増やす／減らす」, 「A を B で割った余り」, 「A と B の和／積」 and 「A を B で割った商」, in any order. Phrasings that can be read two ways, such as using 「A と B を足す」 to update a variable, are rejected with a suggestion. A line with only a symbolic expression is an error; symbols never update a variable. The て-form (「足して」) only passes its result on, into the one place the next word has left empty (more than one empty place is an error); only a line ending in the plain form updates a variable. An unparenthesized symbolic expression as the first value of word arithmetic (「１＋「N」を１０で割った余り」) is an error because it can be read two ways; parentheses decide which comes first. Integer arithmetic stays within integers: division truncates toward zero and the remainder follows C (－７÷２ is -3 and －７％２ is -1). Division by zero and overflow stop the program with a Japanese error.
 - **Mutation vs. expression**: a line ending in the plain form of a verb (「「合計」に２をかける」) updates the variable; the て-form (「かけて」) passes the result on.
 - **Conditions**: 「もし 条件 なら」 followed by an indented block, with 「違えばもし」 (else if) and 「違えば」 (else). Comparisons use ＝ (equal; ＝ never assigns), ≠, ＜, ＞, ≦, ≧, plus two-character forms typable in full-width mode (＝＝, ！＝, ＜＝, ＞＝), or words such as 「A が B と等しい」, 「A が B」, 「A が B でない」, 「A が B より大きい」, 「A が B 以上」 and 「A が B 未満」. Conditions are joined with かつ and または; mixing them without parentheses is an error, and they are evaluated left to right, stopping as soon as the answer is known (like C's `&&` and `||`).
-- **Input and arrays**: using 入力 as a value reads one item from standard input, parsed according to the variable's type. Items are separated by spaces or newlines, as with C's scanf. If the input cannot be read at run time (nothing left, not a number, or out of range for the type), the program stops with a Japanese error pointing at that 入力 in the source. Full-width digits, signs and spaces in the input are read like half-width ones. 入力 may be used only when storing into a variable (「整数の「N」は入力」, 「「N」を入力にする」), so that the type and the order of reading are never unclear. 「２０００００個の整数の「A」」 declares a fixed-length array, and 「「A」の１番目」 accesses an element. Indexing starts at **1**, matching Japanese 「１番目」; out-of-range access stops with a Japanese error, and the compiler always tells AI that Kotobuna's n-th element is C's [n-1].
+- **Input and arrays**: using 入力 as a value reads one item from standard input, parsed according to the variable's type. Items are separated by spaces or newlines, as with C's scanf. If the input cannot be read at run time (nothing left, not a number, or out of range for the type), the program stops with a Japanese error pointing at that 入力 in the source. Full-width digits, signs and spaces in the input are read like half-width ones. 入力 may be used only when storing into a variable (「整数の「N」は入力」, 「「N」を入力にする」), so that the type and the order of reading are never unclear. 「２０００００個の整数の「A」」 declares a fixed-length array (all elements start at 0 unless a value is given with 「は」; the length may be a variable, fixed when the array is created), and 「「A」の１番目」 accesses an element. Indexing starts at **1**, matching Japanese 「１番目」; out-of-range access stops with a Japanese error, and the compiler always tells AI that Kotobuna's n-th element is C's [n-1].
 - **Loops**: 「５回繰り返す」 (fixed count; 0 runs nothing, a negative count stops with an error), 「整数の「i」を１から「N」まで繰り返す」 (for; counts up by one including N, and runs nothing if the start is larger; 「〇ずつ増やしながら」 and 「〇ずつ減らしながら」 change the step, which must be 1 or more), 「〜間」 or 「〜の間」 (while), 抜ける (break, innermost loop) and 飛ばす, 次へ or 続ける (continue). The counting variable cannot be changed inside the loop. The count, start, end and step are evaluated once when the loop starts.
 - **Functions**: defined with 「〜とは」 ("… means …"). Argument and return types are written in the definition. Particles act as argument names, so argument order does not matter. 「〜して」 passes a result on to the next step.
 
