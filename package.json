@@ -1,0 +1,19 @@
+{
+  "name": "kotobuna",
+  "version": "0.0.0",
+  "private": true,
+  "description": "人間と AI の分担を明示し、記録に残せる日本語のプログラミング言語",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "check": "tsc",
+    "test": "tsc && node tests/run.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2"
+  }
+}
