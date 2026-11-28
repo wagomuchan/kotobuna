@@ -44,18 +44,20 @@ AI に任せる部分ほど、人間が約束を固めておくべきだと考�
 
 ```
 ＃ 税込の値段を計算する
-小数の値段を税込計算して小数を返すとは
-　値段に１．１をかけて返す
+小数の「値段」を税込計算して小数を返すとは
+　「値段」に１．１をかけて返す
 
 ＃ 難しいところは AI におまかせ
-整数の数を素数判定して真偽を返すとは
+整数の「数」を素数判定して真偽を返すとは
 　（おまかせ：数が素数なら真を返す）
 　例：２なら真、１なら偽、０なら偽
 
-もし７を素数判定して真なら
-　「素数です」を表示
+＃ 入力された数が素数かどうかを表示する
+整数の「N」は入力
+もし「N」を素数判定して真なら
+　”素数です”を表示
 違えば
-　「素数ではありません」を表示
+　”素数ではありません”を表示
 ```
 
 ## 先行事例との違い
@@ -80,17 +82,19 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
 - 全角と半角の数字・記号は同じものとして読む（Unicode の NFKC 正規化）
 - ＋－＝＜＞ はそのまま使え、× と ÷ の代わりに「かける」「わる」とも書ける
 - 字下げは全角スペースで行う
-- 文字列は「」で囲む
+- 変数の名前は「」で囲む
+- 文字列は ” で囲む。IME によって出る「”」「＂」や、エディタが直した「“」「”」は、すべて同じ記号として読む。文字列の中で ” を使うときは「￥”」と書く
 
 ### 単語の切り方
 
 日本語はスペースで単語を区切らないため、次のルールで単語を切ります。
 
-- 漢字・カタカナ・数字が続いている塊は、まるごと一つの名前として扱う
+- 「」で囲んだものは変数の名前。中にはひらがなも含めて何でも書ける（「もしもし」「りんごの数」も名前にできる）
+- ” で囲んだものは文字列
+- それ以外で、漢字・カタカナが続いている塊は、関数の名前・型・予約語として扱う。関数の名前は「」で囲まない
+- 数字のすぐ後の「個」「番目」「回」は、数を数える言葉（助数詞）として読む
 - ひらがなの部分は、助詞と予約語の一覧から一番長く一致するもので切る（「をかけて」は「を」と「かけて」）
-- 名前どうしの間には必ず助詞をはさむ
-- ひらがなだけの名前は使えない（「もしもし」は名前にできないが、「モシモシ」はよい。「」の中の文字列は自由）
-- 名前は塊ごと比べるので、「真」が予約語でも「真理」という名前は使える
+- 塊ごと比べるので、「真」が予約語でも「真理判定」という関数名は使える
 
 ### 予約語
 
@@ -98,12 +102,13 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
 
 | 種類 | 予約語 |
 |---|---|
-| 制御 | もし、なら、違えば、繰り返す、間、返す、とは |
+| 制御 | もし、なら、違えば、繰り返す、間、抜ける、返す、とは、にする |
+| 助数詞 | 個、番目、回 |
 | 型 | 整数、６４ビット整数、小数、真偽、文字 |
 | 値 | 真、偽 |
 | ボックス | おまかせ、例、時間 |
 
-「返す」のように漢字に送り仮名がつく予約語は、「漢字＋送り仮名」の形で一覧に登録して区別します。「表示」のような機能は予約語にせず、最初から用意された関数にします。
+「返す」のように漢字に送り仮名がつく予約語は、「漢字＋送り仮名」の形で一覧に登録して区別します。「表示」や「入力」のような機能は予約語にせず、最初から用意された関数や値にします。
 
 ### コメント
 
@@ -134,22 +139,74 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
 
 ### 文字列
 
-- 第一版：「」で書いた決まった文字列だけを使える。表示や比較はできるが、つなげたり書き換えたりはできない
+- 第一版：” で書いた決まった文字列だけを使える。表示や比較はできるが、つなげたり書き換えたりはできない
 - 第二版：文字列の型を追加し、つなげる・長さを数えるなどの機能を用意する。長さは必ず文字数で数える
+
+### 変数
+
+```
+整数の「個数」は３
+「個数」を５にする
+```
+
+- 最初に値を入れるときは「型の「名前」は値」と書く
+- 書き換えるときは「「名前」を値にする」と書く
+
+### 計算と書き換え
+
+行の終わりの活用の形で、変数を書き換えるのか、計算した結果を次に渡すのかを区別します。
+
+```
+「合計」に２をかける          ＃ 行が「かける」で終わる → 「合計」を２倍に書き換える
+「値段」に１．１をかけて返す  ＃ 「かけて」と続く → 計算した結果を次に渡す
+```
+
+### 入力と配列
+
+```
+整数の「N」は入力
+２０００００個の整数の「A」
+「A」の１番目を入力にする
+```
+
+- 「入力」を値として使うと、標準入力から一つ読む。何として読むかは変数の型で決まる
+- 「〇個の型の「名前」」で、長さの決まった配列を作る
+- 「「A」の１番目」で要素を取り出す。番号は日本語の「１番目」に合わせて **1 から数える**
+- 範囲の外を読み書きしたら、日本語のエラーで止める
+- おまかせに配列を渡すときは、「ことぶなの n 番目は C の [n-1]」とコンパイラが必ず AI に伝える
+
+### 繰り返し
+
+```
+＃ 決まった回数
+５回繰り返す
+　”こんにちは”を表示
+
+＃ 数えながら（C の for）
+整数の「i」を１から「N」まで繰り返す
+　「A」の「i」番目を入力にする
+
+＃ 条件が続く間（C の while）
+「合計」が１００より小さい間
+　「合計」に２をかける
+```
+
+- 数えながらの形では、宣言と同じく「整数の「i」」と型を書く
+- 繰り返しを途中でやめるときは「抜ける」と書く
 
 ### 関数
 
 関数は「〜とは」で定義します。辞書で言葉を説明するときの形です。
 
 ```
-小数の値段を税込計算して小数を返すとは
-　値段に１．１をかけて返す
+小数の「値段」を税込計算して小数を返すとは
+　「値段」に１．１をかけて返す
 
 ５００を税込計算して表示
 ```
 
 - 引数と戻り値の型は定義の文の中に書く
-- 助詞が引数の名前になる。「値段に税率をかける」と「税率を値段にかける」は同じ意味になる
+- 助詞が引数の名前になる。「「値段」に「税率」をかける」と「「税率」を「値段」にかける」は同じ意味になる
 - 「〜して」で、結果を次の処理に渡せる
 
 ## AI ボックス
@@ -159,7 +216,7 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
 関数の本体を（おまかせ：…）にすると、その中身を AI が書きます。「おまかせ」はひらがなだけなので、全角モードのまま変換せずに打てます。
 
 ```
-整数の数を素数判定して真偽を返すとは
+整数の「数」を素数判定して真偽を返すとは
 　（おまかせ：数が素数なら真を返す）
 　例：２なら真、１なら偽、０なら偽
 　時間：１０秒
@@ -239,11 +296,15 @@ AI が型付きの穴を埋めるという考え方自体は、ことぶなが�
 
 そのために、第一版には標準入力を読む機能と、長さの決まった配列が必要です。
 
+## 作る順番
+
+1. おまかせなしで、ことぶなから C への変換を完成させる（字句解析、構文解析、型チェック、C の出力）
+2. 標準入出力の問題が解けることを確かめる
+3. おまかせと AI の部分（固定ファイル、記録、相談モード）を足す
+4. サーバーと npm のコマンドで、誰でも使える形にする
+
 ## まだ決まっていないこと
 
-- 変数の型の書き方
-- 配列と入力の書き方
-- 繰り返しの書き方の細部
 - ファイルの拡張子、固定ファイルと記録の形式
 - 文字列の型（第二版）
 
@@ -283,18 +344,20 @@ The parts written by humans and the parts written by AI are stored in separate f
 
 ```
 ＃ Calculate a price including tax
-小数の値段を税込計算して小数を返すとは
-　値段に１．１をかけて返す
+小数の「値段」を税込計算して小数を返すとは
+　「値段」に１．１をかけて返す
 
 ＃ Leave the hard part to AI
-整数の数を素数判定して真偽を返すとは
+整数の「数」を素数判定して真偽を返すとは
 　（おまかせ：数が素数なら真を返す）
 　例：２なら真、１なら偽、０なら偽
 
-もし７を素数判定して真なら
-　「素数です」を表示
+＃ Read a number and print whether it is prime
+整数の「N」は入力
+もし「N」を素数判定して真なら
+　”素数です”を表示
 違えば
-　「素数ではありません」を表示
+　”素数ではありません”を表示
 ```
 
 ## Prior work and what is different
@@ -309,12 +372,16 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 
 ## Language design
 
-- **Input**: Full-width and half-width digits and symbols are treated as the same (Unicode NFKC normalization). Indentation uses full-width spaces. Strings are enclosed in 「」.
-- **Tokenizing**: A run of kanji, katakana and digits is one name. Hiragana is split by longest match against particles and reserved words. Names must be separated by particles. Hiragana-only names are not allowed.
-- **Reserved words**: kept to a minimum — control (もし, なら, 違えば, 繰り返す, 間, 返す, とは), types (整数, ６４ビット整数, 小数, 真偽, 文字), values (真, 偽), and AI box words (おまかせ, 例, 時間). Features like 表示 (print) are built-in functions, not reserved words.
+- **Input**: Full-width and half-width digits and symbols are treated as the same (Unicode NFKC normalization). Indentation uses full-width spaces. Variable names are enclosed in 「」. Strings are enclosed in ” (all variants such as ＂, “ and ” are treated as the same; write ￥” for a quote inside a string).
+- **Tokenizing**: Anything in 「」 is a variable name and may contain any characters, including hiragana. A bare run of kanji and katakana is a function name, a type or a reserved word; function names are not enclosed. 個, 番目 and 回 right after a number are counters. Hiragana is split by longest match against particles and reserved words.
+- **Reserved words**: kept to a minimum — control (もし, なら, 違えば, 繰り返す, 間, 抜ける, 返す, とは, にする), counters (個, 番目, 回), types (整数, ６４ビット整数, 小数, 真偽, 文字), values (真, 偽), and AI box words (おまかせ, 例, 時間). Features like 表示 (print) and 入力 (input) are built-in, not reserved words.
 - **Comments**: `＃` for a line, and lines of `＃＃＃` to enclose a block. Comments are for humans and are never sent to AI.
 - **Types**: strict and fixed-width — 整数 = `int32_t`, ６４ビット整数 = `int64_t`, 小数 = `double`, 真偽 = `bool`, 文字 = `char32_t` (holds one Japanese character). Unsigned integers are left out of the first version because they invite mistakes.
 - **Strings**: version 1 supports only string literals; version 2 adds a string type whose length is always counted in characters.
+- **Variables**: declared as 「型の「名前」は値」 (e.g. 整数の「個数」は３) and reassigned with 「「名前」を値にする」.
+- **Mutation vs. expression**: a line ending in the plain form of a verb (「「合計」に２をかける」) updates the variable; the て-form (「かけて」) passes the result on.
+- **Input and arrays**: using 入力 as a value reads one item from standard input, parsed according to the variable's type. 「２０００００個の整数の「A」」 declares a fixed-length array, and 「「A」の１番目」 accesses an element. Indexing starts at **1**, matching Japanese 「１番目」; out-of-range access stops with a Japanese error, and the compiler always tells AI that Kotobuna's n-th element is C's [n-1].
+- **Loops**: 「５回繰り返す」 (fixed count), 「整数の「i」を１から「N」まで繰り返す」 (for), 「〜の間」 (while), and 抜ける (break).
 - **Functions**: defined with 「〜とは」 ("… means …"). Argument and return types are written in the definition. Particles act as argument names, so argument order does not matter. 「〜して」 passes a result on to the next step.
 
 ## AI boxes
@@ -360,10 +427,15 @@ No one can tell afterwards whether a text file was typed by a human or written b
 
 Solving competitive-programming-style problems that use only standard input and output, measured by practicing on past AtCoder problems (ABC A and B). Kotobuna will not be used in live contests, as that would break their rules on generative AI.
 
+## Development order
+
+1. Complete the Kotobuna-to-C translation without おまかせ (lexer, parser, type checker, C output).
+2. Confirm that standard-input/output problems can be solved.
+3. Add おまかせ and the AI parts (fixed file, record, consultation mode).
+4. Make it usable by anyone through the server and the npm command.
+
 ## Open questions
 
-- How to write variable types, arrays and input
-- Details of loops
 - File extensions and the formats of the fixed file and the record
 - A string type (version 2)
 
