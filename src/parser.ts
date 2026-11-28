@@ -780,7 +780,7 @@ function logicOperatorOf(token: Token | undefined): LogicOperator | null {
   return null;
 }
 
-// 「以上」「以下」「未満」は漢字の塊、ほかはひらがなにそろえた形で引く
+// 「以上」「以下」「未満」は漢字の塊（word）、ほかは予約語（grammar）として引く
 function compareWordOf(token: Token): CompareWord | undefined {
   return token.kind === "grammar" || token.kind === "word" ? COMPARE_WORDS.get(token.text) : undefined;
 }

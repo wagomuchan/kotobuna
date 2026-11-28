@@ -10,7 +10,7 @@ export type TokenKind =
 
 export interface Token {
   kind: TokenKind;
-  text: string; // grammar は、ひらがなにそろえた形（「足す」も「たす」も「たす」）
+  text: string; // grammar は、書き方によらない言葉の形（「割る」も「わる」も「割る」）
   surface: string; // 書いたときの形。エラーで見せる
   pos: Position;
 }
