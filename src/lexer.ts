@@ -35,9 +35,9 @@ const COMBINING_MARK = /[\p{M}\uff9e\uff9f]/u;
 // ひらがなだけで書く言葉（助詞と予約語）
 const KANA_WORDS = [
   // 助詞
-  "を", "の", "は", "に", "と", "から", "で", "が", "より",
+  "を", "の", "は", "に", "と", "から", "まで", "で", "が", "より",
   // 予約語
-  "にする", "とき", "もし", "なら", "でない", "かつ", "または", "もしくは",
+  "にする", "とき", "もし", "なら", "でない", "かつ", "または", "もしくは", "ずつ",
 ];
 
 // 漢字を含む予約語。書き方 → 言葉
@@ -74,6 +74,15 @@ const RESERVED_WORDS = new Map([
   ["且つ", "かつ"],
   ["又は", "または"],
   ["違えば", "違えば"],
+  ["繰り返す", "繰り返す"],
+  ["くり返す", "繰り返す"],
+  ["くりかえす", "繰り返す"],
+  ["抜ける", "抜ける"],
+  ["飛ばす", "飛ばす"],
+  ["次へ", "次へ"],
+  ["続ける", "続ける"],
+  ["増やしながら", "増やしながら"],
+  ["減らしながら", "減らしながら"],
 ]);
 
 // ひらがなでは書けない予約語。ひらがなで書いてしまったときに、漢字の書き方を案内する
@@ -93,7 +102,17 @@ const KANJI_ONLY_HINTS = new Map([
   ["おおきい", "大きい"],
   ["ちいさい", "小さい"],
   ["ちがえば", "違えば"],
+  ["あいだ", "間"],
+  ["ぬける", "抜ける"],
+  ["とばす", "飛ばす"],
+  ["つぎへ", "次へ"],
+  ["つづける", "続ける"],
+  ["ふやしながら", "増やしながら"],
+  ["へらしながら", "減らしながら"],
 ]);
+
+// 数を数える言葉（助数詞）。数や「」の名前のすぐ後に来たときだけ、こう読む
+const COUNTERS = ["個", "番目", "回"];
 
 // ひらがなで始まる書き方（助詞と、「かける」「くり返す」のような予約語）
 const KANA_START_WORDS = new Map([
@@ -313,6 +332,12 @@ function readTokens(items: Item[], line: number): Token[] {
     }
 
     if (WORD_CHAR.test(item.char)) {
+      const counter = followsCount(tokens) ? longestMatch(items, i, COUNTERS) : null;
+      if (counter !== null) {
+        tokens.push({ kind: "grammar", text: counter, surface: counter, pos });
+        i += Array.from(counter).length;
+        continue;
+      }
       const run = takeWhile(items, i, WORD_CHAR);
       const okurigana = matchOkurigana(items, i, run);
       const surface = okurigana ?? run;
@@ -355,6 +380,16 @@ function readTokens(items: Item[], line: number): Token[] {
     throw new KotobunaError(`「${item.original}」はここでは使えません`, pos);
   }
   return tokens;
+}
+
+// 「５回」「「N」回」「（「N」＋１）回」のように、値のすぐ後ろか
+// 文字列のあとも助数詞として読み、「回数は整数で」のようなわかりやすいエラーにする
+function followsCount(tokens: Token[]): boolean {
+  const last = tokens.at(-1);
+  if (last === undefined) {
+    return false;
+  }
+  return last.kind === "number" || last.kind === "name" || last.kind === "string" || (last.kind === "symbol" && last.text === ")");
 }
 
 function isEndMark(char: string): boolean {

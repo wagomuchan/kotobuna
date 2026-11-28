@@ -7,10 +7,12 @@ import type {
   CompareOperator,
   DeclareStatement,
   Expr,
+  ForStatement,
   IfBranch,
   IfStatement,
   LogicOperator,
   Program,
+  RepeatStatement,
   Statement,
 } from "./ast.ts";
 import { KotobunaError, type Position } from "./error.ts";
@@ -35,6 +37,9 @@ const COMPARE_SYMBOLS = new Set<string>(["=", "≠", "<", ">", "≤", "≥"]);
 
 const AMBIGUOUS_ORDER =
   "記号の計算と言葉の計算のどちらを先にするか、二通りに取れます。先に計算したいほうを（）で囲んでください";
+const CONTINUE_WORDS = new Set(["飛ばす", "次へ", "続ける"]);
+const FOR_USAGE = "数えながら繰り返すときは「整数の「i」を１から「N」まで繰り返す」のように書いてください";
+
 const AMBIGUOUS_LOGIC =
   "「かつ」と「または」のどちらを先にまとめるか、二通りに取れます。先にまとめたいほうを（）で囲んでください";
 
@@ -68,11 +73,22 @@ class BlockReader {
 
   private parseStatement(line: Line, indent: number): Statement {
     const first = line.tokens[0];
+    const last = line.tokens[line.tokens.length - 1];
     if (isGrammar(first, "もし")) {
       return this.parseIf(line, indent);
     }
     if (isGrammar(first, "違えば")) {
       throw new KotobunaError(`「${first.surface}」の前に、同じ深さの「もし」がありません`, first.pos);
+    }
+    if (isGrammar(last, "繰り返す")) {
+      const header = new LineParser(line.tokens).parseLoopHeader();
+      this.index++;
+      return { ...header, body: this.parseBody(indent, last) };
+    }
+    if (isWord(last, "間")) {
+      const condition = new LineParser(line.tokens).parseWhileHeader();
+      this.index++;
+      return { kind: "while", condition, body: this.parseBody(indent, last), pos: first.pos };
     }
     this.index++;
     return new LineParser(line.tokens).parseStatement();
@@ -146,7 +162,113 @@ class LineParser {
     if (first.kind === "word" && TYPE_NAMES.has(first.text) && isGrammar(this.tokens.at(1), "の")) {
       return this.parseDeclaration();
     }
+    if (isGrammar(first, "抜ける") || (first.kind === "grammar" && CONTINUE_WORDS.has(first.text))) {
+      this.index++;
+      this.expectEnd(`「${first.surface}」のあとには何も書けません`);
+      const kind = first.text === "抜ける" ? "break" : "continue";
+      return { kind, word: first.surface, pos: first.pos };
+    }
     return this.parseSentence();
+  }
+
+  // 「５回繰り返す」か「整数の「i」を１から「N」まで繰り返す」
+  parseLoopHeader(): Omit<RepeatStatement, "body"> | Omit<ForStatement, "body"> {
+    const first = this.tokens[0];
+    if (first.kind === "word" && TYPE_NAMES.has(first.text) && isGrammar(this.tokens.at(1), "の")) {
+      return this.parseForHeader();
+    }
+    if (!this.atValueStart()) {
+      throw new KotobunaError("繰り返す回数が必要です（例：５回繰り返す）", first.pos);
+    }
+    const count = this.parseValuePhrase();
+    const counter = this.peek();
+    if (!isGrammar(counter, "回")) {
+      throw new KotobunaError("繰り返す回数のあとに「回」が必要です（例：５回繰り返す）", (counter ?? first).pos);
+    }
+    this.index++;
+    this.expectLoopEnd("回数を決めて繰り返すときは「５回繰り返す」のように書いてください");
+    return { kind: "repeat", count };
+  }
+
+  // 型の「名前」を A から B まで〇ずつ増やしながら繰り返す
+  private parseForHeader(): Omit<ForStatement, "body"> {
+    const typeToken = this.next();
+    this.next(); // 「の」
+    const nameToken = this.peek();
+    if (nameToken === undefined || nameToken.kind !== "name") {
+      throw new KotobunaError(FOR_USAGE, (nameToken ?? typeToken).pos);
+    }
+    this.index++;
+    this.expectGrammar("を", FOR_USAGE);
+    const from = this.parseBound();
+    this.expectGrammar("から", FOR_USAGE);
+    const to = this.parseBound();
+    this.expectGrammar("まで", FOR_USAGE);
+
+    let step: Expr | null = null;
+    if (this.atValueStart()) {
+      step = this.parseExpr();
+      this.expectGrammar("ずつ", FOR_USAGE);
+    }
+    let down = false;
+    const direction = this.peek();
+    if (isGrammar(direction, "増やしながら") || isGrammar(direction, "減らしながら")) {
+      down = direction?.text === "減らしながら";
+      this.index++;
+    }
+    this.expectLoopEnd(FOR_USAGE);
+    return {
+      kind: "for",
+      typeName: typeToken.text,
+      typePos: typeToken.pos,
+      name: nameToken.text,
+      namePos: nameToken.pos,
+      from,
+      to,
+      step,
+      down,
+    };
+  }
+
+  // 始めの数と終わりの数
+  private parseBound(): Expr {
+    if (!this.atValueStart()) {
+      throw new KotobunaError(FOR_USAGE, (this.peek() ?? this.tokens[this.tokens.length - 1]).pos);
+    }
+    return this.parseExpr();
+  }
+
+  // 条件と、「間」か「の間」
+  parseWhileHeader(): Expr {
+    const condition = this.parseCondition();
+    if (isGrammar(this.peek(), "の")) {
+      this.index++;
+    }
+    const aida = this.peek();
+    if (!isWord(aida, "間")) {
+      this.rejectCloseParen(aida ?? this.tokens[this.tokens.length - 1]);
+      throw new KotobunaError("条件のあとに「間」が必要です", (aida ?? this.tokens[this.tokens.length - 1]).pos);
+    }
+    this.index++;
+    this.expectEnd("「間」のあとには何も書けません。中身は次の行に、字下げして書いてください");
+    return condition;
+  }
+
+  private expectGrammar(text: string, message: string): void {
+    const token = this.peek();
+    if (!isGrammar(token, text)) {
+      throw new KotobunaError(message, (token ?? this.tokens[this.tokens.length - 1]).pos);
+    }
+    this.index++;
+  }
+
+  // 行の終わりの「繰り返す」
+  private expectLoopEnd(message: string): void {
+    const token = this.peek();
+    if (!isGrammar(token, "繰り返す") || this.index + 1 !== this.tokens.length) {
+      throw new KotobunaError(message, (token ?? this.tokens[this.tokens.length - 1]).pos);
+    }
+    this.index++;
   }
 
   // 「もし」のあとの、条件と「なら」
@@ -410,7 +532,7 @@ class LineParser {
 
     while (true) {
       const token = this.peek();
-      if (token === undefined || isConditionEnd(token)) {
+      if (token === undefined || this.atConditionEnd()) {
         throw this.conditionEndedTooEarly(token, pending, piped);
       }
 
@@ -423,7 +545,7 @@ class LineParser {
           }
           return this.parseSymbolCompare(value, next);
         }
-        if (next === undefined || isConditionEnd(next)) {
+        if (next === undefined || this.atConditionEnd()) {
           return this.finishCopula(value, pending, piped);
         }
         if (compareWordOf(next)?.patterns.some(([, right]) => right === "")) {
@@ -452,6 +574,18 @@ class LineParser {
       }
       throw this.fail(`「${token.surface}」はここでは使えません`, token.pos);
     }
+  }
+
+  // 条件の終わり。「なら」「間」「の間」「かつ」「または」「）」か、行の終わり
+  private atConditionEnd(): boolean {
+    const token = this.peek();
+    if (token === undefined) {
+      return true;
+    }
+    if (isGrammar(token, "の") && isWord(this.tokens.at(this.index + 1), "間")) {
+      return true;
+    }
+    return isGrammar(token, "なら") || isWord(token, "間") || logicOperatorOf(token) !== null || isSymbol(token, ")");
   }
 
   private conditionEndedTooEarly(token: Token | undefined, pending: Argument[], piped: Piped | null): KotobunaError {
@@ -736,6 +870,10 @@ function isGrammar(token: Token | undefined, text: string): boolean {
   return token !== undefined && token.kind === "grammar" && token.text === text;
 }
 
+function isWord(token: Token | undefined, text: string): boolean {
+  return token !== undefined && token.kind === "word" && token.text === text;
+}
+
 function grammarText(token: Token): string {
   return token.kind === "grammar" ? token.text : "";
 }
@@ -764,10 +902,6 @@ function isNounStart(token: Token): boolean {
     return token.text === "和" || token.text === "積" || token.text === "商";
   }
   return isGrammar(token, "割った") || isGrammar(token, "余り");
-}
-
-function isConditionEnd(token: Token): boolean {
-  return isGrammar(token, "なら") || logicOperatorOf(token) !== null || isSymbol(token, ")");
 }
 
 function logicOperatorOf(token: Token | undefined): LogicOperator | null {

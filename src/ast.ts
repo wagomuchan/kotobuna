@@ -129,7 +129,59 @@ export interface IfStatement {
   elseBody: Statement[] | null;
 }
 
-export type Statement = CallStatement | DeclareStatement | AssignStatement | IfStatement;
+// 「５回繰り返す」
+export interface RepeatStatement {
+  kind: "repeat";
+  count: Expr;
+  body: Statement[];
+}
+
+// 「整数の「i」を１から「N」まで繰り返す」
+export interface ForStatement {
+  kind: "for";
+  typeName: string;
+  typePos: Position;
+  name: string;
+  namePos: Position;
+  from: Expr;
+  to: Expr;
+  step: Expr | null; // 「〇ずつ」。書かなければ 1
+  down: boolean; // 「減らしながら」
+  body: Statement[];
+}
+
+// 「「合計」が１００より小さい間」
+export interface WhileStatement {
+  kind: "while";
+  condition: Expr;
+  body: Statement[];
+  pos: Position;
+}
+
+// 「抜ける」
+export interface BreakStatement {
+  kind: "break";
+  word: string;
+  pos: Position;
+}
+
+// 「飛ばす」「次へ」「続ける」
+export interface ContinueStatement {
+  kind: "continue";
+  word: string;
+  pos: Position;
+}
+
+export type Statement =
+  | CallStatement
+  | DeclareStatement
+  | AssignStatement
+  | IfStatement
+  | RepeatStatement
+  | ForStatement
+  | WhileStatement
+  | BreakStatement
+  | ContinueStatement;
 
 export interface Program {
   statements: Statement[];

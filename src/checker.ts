@@ -5,6 +5,7 @@ import type {
   CompareOperator,
   DeclareStatement,
   Expr,
+  ForStatement,
   IfStatement,
   LogicOperator,
   Program,
@@ -20,6 +21,7 @@ export interface Variable {
   name: string;
   type: Type;
   read: boolean; // 一度でも値を読んだか。読まない変数は、C で警告が出ないようにする
+  counter: boolean; // 繰り返しで数えるための変数か。繰り返しの中では書き換えられない
 }
 
 export type TypedExpr =
@@ -42,7 +44,22 @@ export type TypedStatement =
   | { kind: "declare"; variable: Variable; value: TypedExpr; line: number }
   | { kind: "assign"; variable: Variable; value: TypedExpr; line: number }
   | { kind: "print"; value: TypedExpr; line: number }
-  | { kind: "if"; branches: TypedBranch[]; elseBody: TypedStatement[] | null };
+  | { kind: "if"; branches: TypedBranch[]; elseBody: TypedStatement[] | null }
+  | { kind: "repeat"; count: TypedExpr; body: TypedStatement[]; line: number; pos: Position }
+  | {
+      kind: "for";
+      variable: Variable;
+      from: TypedExpr;
+      to: TypedExpr;
+      step: TypedExpr | null;
+      stepPos: Position | null;
+      down: boolean;
+      body: TypedStatement[];
+      line: number;
+    }
+  | { kind: "while"; condition: TypedExpr; body: TypedStatement[]; line: number }
+  | { kind: "break"; line: number }
+  | { kind: "continue"; line: number };
 
 export interface TypedProgram {
   statements: TypedStatement[];
@@ -67,6 +84,7 @@ export function check(program: Program): TypedProgram {
 class Checker {
   // 字下げの深さごとの変数。後ろほど内側
   private readonly scopes: Map<string, { variable: Variable; line: number }>[] = [new Map()];
+  private loopDepth = 0; // いくつの繰り返しの中にいるか
 
   checkProgram(program: Program): TypedProgram {
     return { statements: this.checkStatements(program.statements) };
@@ -76,12 +94,29 @@ class Checker {
     return statements.map((statement) => this.checkStatement(statement));
   }
 
-  // 字下げした中身。中で作った変数は、中だけで使える
-  private checkBlock(statements: Statement[]): TypedStatement[] {
-    this.scopes.push(new Map());
+  // 字下げした中身。中で作った変数は、中だけで使える。counter は繰り返しで数えるための変数
+  private checkBlock(
+    statements: Statement[],
+    counter: { variable: Variable; line: number } | null = null,
+  ): TypedStatement[] {
+    const scope = new Map<string, { variable: Variable; line: number }>();
+    if (counter !== null) {
+      scope.set(counter.variable.name, counter);
+    }
+    this.scopes.push(scope);
     const result = this.checkStatements(statements);
     this.scopes.pop();
     return result;
+  }
+
+  private checkLoopBody(
+    statements: Statement[],
+    counter: { variable: Variable; line: number } | null = null,
+  ): TypedStatement[] {
+    this.loopDepth++;
+    const body = this.checkBlock(statements, counter);
+    this.loopDepth--;
+    return body;
   }
 
   private checkStatement(statement: Statement): TypedStatement {
@@ -94,7 +129,69 @@ class Checker {
         return this.checkCall(statement);
       case "if":
         return this.checkIf(statement);
+      case "repeat":
+        return {
+          kind: "repeat",
+          count: this.checkInteger(statement.count, "繰り返す回数は整数で書いてください"),
+          body: this.checkLoopBody(statement.body),
+          line: statement.count.pos.line,
+          pos: statement.count.pos,
+        };
+      case "for":
+        return this.checkFor(statement);
+      case "while":
+        return {
+          kind: "while",
+          condition: this.checkCondition(statement.condition),
+          body: this.checkLoopBody(statement.body),
+          line: statement.pos.line,
+        };
+      case "break":
+      case "continue":
+        if (this.loopDepth === 0) {
+          throw new KotobunaError(`「${statement.word}」は繰り返しの中でだけ使えます`, statement.pos);
+        }
+        return { kind: statement.kind, line: statement.pos.line };
     }
+  }
+
+  private checkFor(statement: ForStatement): TypedStatement {
+    const type = DECLARABLE_TYPES.get(statement.typeName);
+    if (type === undefined) {
+      throw new KotobunaError(`「${statement.typeName}」はまだ使えません`, statement.typePos);
+    }
+    const existing = this.find(statement.name);
+    if (existing !== undefined) {
+      throw new KotobunaError(
+        `「${statement.name}」はもうあります（${existing.line} 行目で作りました）`,
+        statement.namePos,
+      );
+    }
+    // 始め・終わり・〇ずつ は、数えるための変数を作る前に調べる
+    const from = this.checkInteger(statement.from, "始めの数は整数で書いてください");
+    const to = this.checkInteger(statement.to, "終わりの数は整数で書いてください");
+    const step = statement.step === null ? null : this.checkInteger(statement.step, "「ずつ」の数は整数で書いてください");
+    const variable: Variable = { name: statement.name, type, read: false, counter: true };
+    const line = statement.typePos.line;
+    return {
+      kind: "for",
+      variable,
+      from,
+      to,
+      step,
+      stepPos: statement.step?.pos ?? null,
+      down: statement.down,
+      body: this.checkLoopBody(statement.body, { variable, line }),
+      line,
+    };
+  }
+
+  private checkInteger(expr: Expr, message: string): TypedExpr {
+    const value = this.checkExpr(expr);
+    if (value.type !== "int32") {
+      throw new KotobunaError(message, expr.pos);
+    }
+    return value;
   }
 
   private checkDeclare(statement: DeclareStatement): TypedStatement {
@@ -112,7 +209,7 @@ class Checker {
     }
 
     // 「整数の「x」は「x」」とは書けないように、変数を登録する前に値を調べる
-    const variable = { name: statement.name, type, read: false };
+    const variable = { name: statement.name, type, read: false, counter: false };
     const value = this.checkValueFor(variable, statement.value);
     const line = statement.typePos.line;
     this.scopes[this.scopes.length - 1].set(statement.name, { variable, line });
@@ -121,6 +218,12 @@ class Checker {
 
   private checkAssign(statement: AssignStatement): TypedStatement {
     const variable = this.lookup(statement.name, statement.namePos);
+    if (variable.counter) {
+      throw new KotobunaError(
+        `「${statement.name}」は数えるための変数なので、繰り返しの中では書き換えられません`,
+        statement.namePos,
+      );
+    }
     const value = this.checkValueFor(variable, statement.value);
     return { kind: "assign", variable, value, line: statement.namePos.line };
   }

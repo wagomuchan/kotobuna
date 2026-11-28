@@ -16,6 +16,8 @@ const HEADERS = [
 const RUNTIME_NAMES = [
   "kb_runtime_error",
   "kb_overflow",
+  "kb_check_count",
+  "kb_check_step",
   "kb_read_word",
   "kb_input_error",
   "kb_input_int32",
@@ -53,6 +55,30 @@ const RUNTIME: Record<RuntimeName, RuntimePart> = {
     kb_runtime_error(line, column, too_big
         ? "計算の答えが大きすぎて、整数に入りません"
         : "計算の答えが小さすぎて、整数に入りません");
+}`,
+  },
+  kb_check_count: {
+    deps: ["kb_runtime_error"],
+    code: `static int32_t kb_check_count(int32_t count, int line, int column)
+{
+    if (count < 0) {
+        char message[256];
+        snprintf(message, sizeof message, "繰り返す回数が %" PRId32 " になっています。回数は 0 以上にしてください", count);
+        kb_runtime_error(line, column, message);
+    }
+    return count;
+}`,
+  },
+  kb_check_step: {
+    deps: ["kb_runtime_error"],
+    code: `static int32_t kb_check_step(int32_t step, int line, int column)
+{
+    if (step <= 0) {
+        char message[256];
+        snprintf(message, sizeof message, "「ずつ」の数が %" PRId32 " になっています。1 以上にしてください", step);
+        kb_runtime_error(line, column, message);
+    }
+    return step;
 }`,
   },
   kb_read_word: {
@@ -323,11 +349,12 @@ const LOGIC_OPERATORS: Record<LogicOperator, string> = {
 
 const INDENT = "    ";
 
-type IfStatement = Extract<TypedStatement, { kind: "if" }>;
+type CompoundStatement = Extract<TypedStatement, { kind: "if" | "repeat" | "for" | "while" }>;
 
 class Emitter {
   private readonly fileName: string;
   private readonly used = new Set<RuntimeName>();
+  private tempCount = 0; // 繰り返しのための変数（kb_n1 など）の番号
 
   constructor(fileName: string) {
     this.fileName = fileName;
@@ -368,14 +395,31 @@ class Emitter {
   }
 
   private emitStatement(statement: TypedStatement, depth: number): string[] {
-    if (statement.kind === "if") {
-      return this.emitIf(statement, depth);
+    switch (statement.kind) {
+      case "if":
+        return this.emitIf(statement, depth);
+      case "repeat":
+        return this.emitRepeat(statement, depth);
+      case "for":
+        return this.emitFor(statement, depth);
+      case "while":
+        return [
+          this.lineDirective(statement.line),
+          `${INDENT.repeat(depth)}while ${this.emitCondition(statement.condition)} {`,
+          ...this.emitBlock(statement.body, depth + 1),
+          `${INDENT.repeat(depth)}}`,
+        ];
+      default:
+        return [this.lineDirective(statement.line), INDENT.repeat(depth) + this.emitSimple(statement)];
     }
-    return [this.lineDirective(statement.line), INDENT.repeat(depth) + this.emitSimple(statement)];
   }
 
-  private emitSimple(statement: Exclude<TypedStatement, IfStatement>): string {
+  private emitSimple(statement: Exclude<TypedStatement, CompoundStatement>): string {
     switch (statement.kind) {
+      case "break":
+        return "break;";
+      case "continue":
+        return "continue;";
       case "declare": {
         const name = cName(statement.variable);
         const declaration = `${C_TYPES[statement.variable.type]} ${name} = ${this.emitExpr(statement.value)};`;
@@ -393,7 +437,47 @@ class Emitter {
     }
   }
 
-  private emitIf(statement: IfStatement, depth: number): string[] {
+  // 回数は始めに一度だけ見る
+  private emitRepeat(statement: Extract<TypedStatement, { kind: "repeat" }>, depth: number): string[] {
+    const pad = INDENT.repeat(depth);
+    const id = ++this.tempCount;
+    const count = `${this.use("kb_check_count")}(${this.emitExpr(statement.count)}, ${positionArgs(statement.pos)})`;
+    return [
+      this.lineDirective(statement.line),
+      `${pad}for (int32_t kb_k${id} = 0, kb_count${id} = ${count}; kb_k${id} < kb_count${id}; kb_k${id}++) {`,
+      ...this.emitBlock(statement.body, depth + 1),
+      `${pad}}`,
+    ];
+  }
+
+  // 始め・終わり・〇ずつ は始めに一度だけ見る。数える変数は int64_t で数えて、あふれないようにする
+  private emitFor(statement: Extract<TypedStatement, { kind: "for" }>, depth: number): string[] {
+    const pad = INDENT.repeat(depth);
+    const id = ++this.tempCount;
+    const n = `kb_n${id}`;
+    const end = `kb_end${id}`;
+    const inits = [`int64_t ${n} = ${this.emitExpr(statement.from)}`, `${end} = ${this.emitExpr(statement.to)}`];
+    let advance = statement.down ? `${n}--` : `${n}++`;
+    if (statement.step !== null && statement.stepPos !== null) {
+      const step = `kb_step${id}`;
+      inits.push(`${step} = ${this.use("kb_check_step")}(${this.emitExpr(statement.step)}, ${positionArgs(statement.stepPos)})`);
+      advance = statement.down ? `${n} -= ${step}` : `${n} += ${step}`;
+    }
+    const compare = statement.down ? ">=" : "<=";
+
+    const variable = statement.variable;
+    const name = cName(variable);
+    const declare = `const ${C_TYPES[variable.type]} ${name} = (${C_TYPES[variable.type]})${n};`;
+    return [
+      this.lineDirective(statement.line),
+      `${pad}for (${inits.join(", ")}; ${n} ${compare} ${end}; ${advance}) {`,
+      `${pad}${INDENT}${variable.read ? declare : `${declare} (void)${name};`}`,
+      ...this.emitBlock(statement.body, depth + 1),
+      `${pad}}`,
+    ];
+  }
+
+  private emitIf(statement: Extract<TypedStatement, { kind: "if" }>, depth: number): string[] {
     const pad = INDENT.repeat(depth);
     const lines: string[] = [];
     statement.branches.forEach((branch, i) => {
