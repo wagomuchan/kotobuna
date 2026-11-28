@@ -24,6 +24,9 @@ export interface Line {
 // 文字列を囲む記号。IME やエディタによって出るものが違うので、すべて同じに扱う
 const QUOTES = new Set(["\u201d", "\u201c", "\uff02", '"']);
 
+// 文字列の中で ” を書くための記号。全角の ￥、半角の ¥、\（日本語のフォントでは ¥ に見える）
+const YENS = new Set(["\uffe5", "\u00a5", "\\"]);
+
 const WORD_CHAR = /[\p{Script=Han}\p{Script=Katakana}ー]/u;
 const HIRAGANA = /\p{Script=Hiragana}/u;
 const HIRAGANA_START = /^\p{Script=Hiragana}/u;
@@ -239,15 +242,25 @@ function splitItems(chars: string[], start: number, line: number): Item[] {
   while (i < chars.length) {
     const pos = { line, column: i + 1 };
 
-    // 文字列の中は変換しない
+    // 文字列の中は変換しない。「￥”」は ”、「￥￥」は ￥ 一つ。ほかの ￥ はそのまま
     if (QUOTES.has(chars[i])) {
-      const end = chars.findIndex((c, j) => j > i && QUOTES.has(c));
-      if (end === -1) {
+      let text = "";
+      let j = i + 1;
+      while (j < chars.length && !QUOTES.has(chars[j])) {
+        const next = chars.at(j + 1);
+        if (YENS.has(chars[j]) && next !== undefined && (QUOTES.has(next) || YENS.has(next))) {
+          text += next;
+          j += 2;
+        } else {
+          text += chars[j];
+          j++;
+        }
+      }
+      if (j >= chars.length) {
         throw new KotobunaError("文字列が ” で閉じられていません", pos);
       }
-      const text = chars.slice(i + 1, end).join("");
       items.push({ kind: "string", text, surface: text, pos });
-      i = end + 1;
+      i = j + 1;
       continue;
     }
 
