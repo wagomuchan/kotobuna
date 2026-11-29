@@ -866,8 +866,10 @@ class LineParser {
         );
       }
       if (token !== undefined && token.kind === "grammar" && (CALC_VERBS.has(token.text) || TE_FORMS.has(token.text))) {
+        const isJoin = (TE_FORMS.get(token.text) ?? token.text) === "つなげる";
+        const example = isJoin ? "「「S」と「T」をつなげた答え」" : "「「a」と「b」の和」";
         throw new KotobunaError(
-          `ここでは「${token.surface}」は使えません。値にしたいときは「「a」と「b」の和」のような書き方を使ってください`,
+          `ここでは「${token.surface}」は使えません。値にしたいときは${example}のような書き方を使ってください`,
           token.pos,
         );
       }
@@ -912,6 +914,9 @@ class LineParser {
       this.index += 2; // 「した」「答え」
       return this.parseCallNoun(token, pending);
     }
+    if (isGrammar(token, "つなげた")) {
+      return this.parseJoinNoun(token, pending);
+    }
     const noun = this.readNoun(token);
 
     // 前に書いた「値＋助詞」のうち、後ろのものから使う
@@ -940,6 +945,43 @@ class LineParser {
       left: left.value,
       right: right.value,
       pos: first.value.pos,
+      opPos: token.pos,
+      grouped: true,
+    };
+  }
+
+  // 「「S」と「T」をつなげた答え」「「S」に「T」をつなげた答え」
+  private parseJoinNoun(token: Token, pending: Argument[]): Expr {
+    if (!isAnswerWord(this.peek())) {
+      throw new KotobunaError(`「${token.surface}」のあとに「答え」が必要です（例：「S」と「T」をつなげた答え）`, token.pos);
+    }
+    this.index++;
+    // 前に書いた「値＋助詞」のうち、「を」と、「に」か「と」のものを後ろから使う
+    const taken: Argument[] = [];
+    while (taken.length < 2 && pending.length > 0) {
+      const last = pending[pending.length - 1];
+      const usable = ["を", "に", "と"].includes(last.particle);
+      const sameRole = taken.some((arg) => (arg.particle === "を") === (last.particle === "を"));
+      if (!usable || sameRole) {
+        break;
+      }
+      taken.unshift(last);
+      pending.pop();
+    }
+    const left = taken.find((arg) => arg.particle !== "を");
+    const right = taken.find((arg) => arg.particle === "を");
+    if (left === undefined || right === undefined) {
+      throw new KotobunaError(`「${token.surface}答え」の使い方が違います（例：「S」と「T」をつなげた答え）`, token.pos);
+    }
+    if (isBareCalc(taken[0].value)) {
+      throw new KotobunaError(AMBIGUOUS_ORDER, taken[0].value.pos);
+    }
+    return {
+      kind: "binary",
+      op: "つなげる",
+      left: left.value,
+      right: right.value,
+      pos: taken[0].value.pos,
       opPos: token.pos,
       grouped: true,
     };
@@ -1248,7 +1290,7 @@ function isNounStart(token: Token): boolean {
   if (token.kind === "word") {
     return token.text === "和" || token.text === "積" || token.text === "商";
   }
-  return isGrammar(token, "割った") || isGrammar(token, "余り");
+  return isGrammar(token, "割った") || isGrammar(token, "余り") || isGrammar(token, "つなげた");
 }
 
 function logicOperatorOf(token: Token | undefined): LogicOperator | null {

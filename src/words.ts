@@ -1,4 +1,4 @@
-// 言葉で書く計算と、比べる言葉の一覧
+// 言葉で書く計算（文字列をつなげるのも含む）と、比べる言葉の一覧
 
 import type { BinaryOperator, CompareOperator } from "./ast.ts";
 
@@ -69,6 +69,18 @@ export const CALC_VERBS = new Map<string, CalcVerb>([
     },
   ],
   [
+    "つなげる",
+    {
+      op: "つなげる",
+      name: "つなげる",
+      example: "「S」に”!”をつなげる",
+      patterns: [
+        { left: "に", right: "を", rewrites: true },
+        { left: "と", right: "を", rewrites: false },
+      ],
+    },
+  ],
+  [
     "増やす",
     {
       op: "+",
@@ -95,6 +107,7 @@ export const TE_FORMS = new Map([
   ["引いて", "引く"],
   ["かけて", "かける"],
   ["割って", "割る"],
+  ["つなげて", "つなげる"],
 ]);
 
 // 「割った余り」「和」のような、値になる言葉

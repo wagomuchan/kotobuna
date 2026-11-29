@@ -42,12 +42,20 @@ define(
 );
 
 // 文字列。char32_t の並びと、その長さ（文字数）。書き換えないので、「〇番目」は元の並びの一部を指すだけで作れる
+// つなげて作った文字列は、後ろに空きのある入れ物（kb_buffer）に入っている。入れ物を持たない文字列は buffer が NULL
 define(
   "kb_string",
   [],
   `typedef struct {
+    size_t used; /* 前から何文字まで使っているか */
+    size_t capacity;
+    char32_t chars[];
+} kb_buffer;
+
+typedef struct {
     const char32_t *chars;
     int32_t length;
+    kb_buffer *buffer;
 } kb_string;`,
 );
 
@@ -645,7 +653,7 @@ define(
     if (index < 1 || index > s.length) {
         kb_index_error(index, s.length, name, "文字", line, column);
     }
-    return (kb_string){ s.chars + (index - 1), 1 };
+    return (kb_string){ s.chars + (index - 1), 1, NULL };
 }`,
 );
 
@@ -685,7 +693,7 @@ define(
         code = kb_read_char(bytes, &length);
     }
     kb_keep(chars);
-    return (kb_string){ chars, (int32_t)count };
+    return (kb_string){ chars, (int32_t)count, NULL };
 }`,
 );
 
@@ -998,7 +1006,7 @@ static kb_string kb_string_from_ascii(const char *text, int line, int column)
         chars[i] = (unsigned char)text[i];
     }
     kb_keep(chars);
-    return (kb_string){ chars, (int32_t)length };
+    return (kb_string){ chars, (int32_t)length, NULL };
 }`,
 );
 
@@ -1036,6 +1044,44 @@ define(
 {
     (void)line;
     (void)column;
-    return (kb_string){ x ? U"真" : U"偽", 1 };
+    return (kb_string){ x ? U"真" : U"偽", 1, NULL };
+}`,
+);
+
+// 「「S」に「T」をつなげる」
+// 「S」が入れ物の使っているところの最後で終わっていて、後ろに空きがあれば、そこに書き足す（何度もつなげても速い）
+// ほかの文字列が同じ入れ物を指していても、その文字列の範囲は書き換えないので、見え方は変わらない
+define(
+  "kb_concat_string",
+  ["kb_string", "kb_keep", "kb_runtime_error"],
+  `static kb_string kb_concat_string(kb_string a, kb_string b, int line, int column)
+{
+    if (b.length > INT32_MAX - a.length) {
+        kb_runtime_error(line, column, "つなげた文字列が長すぎます");
+    }
+    size_t length = (size_t)a.length + (size_t)b.length;
+    kb_buffer *buffer = a.buffer;
+    bool at_end = buffer != NULL && a.chars + a.length == buffer->chars + buffer->used;
+    if (at_end && (size_t)b.length <= buffer->capacity - buffer->used) {
+        memcpy(buffer->chars + buffer->used, b.chars, (size_t)b.length * sizeof(char32_t));
+        buffer->used += (size_t)b.length;
+        return (kb_string){ a.chars, (int32_t)length, buffer };
+    }
+    /* 新しい入れ物を、長さの倍の大きさで作る */
+    size_t capacity = length < 8 ? 16 : length * 2;
+    buffer = malloc(sizeof(kb_buffer) + capacity * sizeof(char32_t));
+    if (buffer == NULL) {
+        kb_runtime_error(line, column, "文字列をつなげるためのメモリが足りません");
+    }
+    kb_keep(buffer);
+    if (a.length > 0) {
+        memcpy(buffer->chars, a.chars, (size_t)a.length * sizeof(char32_t));
+    }
+    if (b.length > 0) {
+        memcpy(buffer->chars + a.length, b.chars, (size_t)b.length * sizeof(char32_t));
+    }
+    buffer->used = length;
+    buffer->capacity = capacity;
+    return (kb_string){ buffer->chars, (int32_t)length, buffer };
 }`,
 );

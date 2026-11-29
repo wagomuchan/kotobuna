@@ -67,6 +67,9 @@ const RESERVED_WORDS = new Map([
   ["わった", "割った"],
   ["増やす", "増やす"],
   ["減らす", "減らす"],
+  ["つなげる", "つなげる"],
+  ["つなげて", "つなげて"],
+  ["つなげた", "つなげた"],
   ["余り", "余り"],
   ["あまり", "余り"],
   ["等しい", "等しい"],
@@ -125,6 +128,13 @@ const KANJI_ONLY_HINTS = new Map([
   ["かえす", "返す"],
   ["おわる", "終わる"],
   ["こたえ", "答え"],
+]);
+
+// 漢字では書かない予約語。漢字で書いてしまったときに、ひらがなの書き方を案内する
+const KANA_ONLY_HINTS = new Map([
+  ["繋げる", "つなげる"],
+  ["繋げて", "つなげて"],
+  ["繋げた", "つなげた"],
 ]);
 
 // 数を数える言葉（助数詞）。数や「」の名前のすぐ後に来たときだけ、こう読む
@@ -384,6 +394,7 @@ function readTokens(items: Item[], line: number): Token[] {
       const run = takeWord(items, i);
       const okurigana = matchOkurigana(items, i, run);
       const surface = okurigana ?? run;
+      rejectKanjiSpelling(items, i, run, pos);
       if (okurigana === null) {
         tokens.push({ kind: "word", text: run, surface, pos });
       } else {
@@ -492,6 +503,15 @@ function matchDigitWord(items: Item[], start: number): string | null {
 function matchOkurigana(items: Item[], start: number, run: string): string | null {
   const words = [...RESERVED_WORDS.keys()].filter((word) => leadingKanji(word) === run);
   return longestMatch(items, start, words);
+}
+
+// 「繋げる」のように、ひらがなで書く予約語を漢字で書いていたら、ひらがなの書き方を案内する
+function rejectKanjiSpelling(items: Item[], start: number, run: string, pos: Position): void {
+  const words = [...KANA_ONLY_HINTS.keys()].filter((word) => leadingKanji(word) === run);
+  const hint = longestMatch(items, start, words);
+  if (hint !== null) {
+    throw new KotobunaError(`「${hint}」は漢字では書けません。「${KANA_ONLY_HINTS.get(hint)}」と書いてください`, pos);
+  }
 }
 
 function leadingKanji(word: string): string {

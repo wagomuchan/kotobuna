@@ -2,7 +2,7 @@ import type {
   Argument,
   ArrayDeclareStatement,
   AssignStatement,
-  BinaryOperator,
+  ArithmeticOperator,
   CallStatement,
   CompareOperator,
   DeclareStatement,
@@ -73,7 +73,8 @@ export type TypedExpr =
   | { kind: "length"; type: "int32"; variable: Variable }
   | { kind: "call"; type: ScalarType; call: TypedCall }
   | { kind: "convert"; type: ScalarType; value: TypedExpr; pos: Position }
-  | { kind: "binary"; type: NumericType; op: BinaryOperator; left: TypedExpr; right: TypedExpr; pos: Position }
+  | { kind: "binary"; type: NumericType; op: ArithmeticOperator; left: TypedExpr; right: TypedExpr; pos: Position }
+  | { kind: "concat"; type: "string"; left: TypedExpr; right: TypedExpr; pos: Position }
   | { kind: "negate"; type: NumericType; operand: TypedExpr; pos: Position }
   | { kind: "input"; type: ScalarType; pos: Position }
   | { kind: "compare"; type: "bool"; op: CompareOperator; left: TypedExpr; right: TypedExpr }
@@ -750,6 +751,15 @@ class Checker {
         return { kind: "negate", type: operand.type, operand: operand.value, pos: expr.pos };
       }
       case "binary": {
+        if (expr.op === "つなげる") {
+          return {
+            kind: "concat",
+            type: "string",
+            left: this.checkJoinable(expr.left),
+            right: this.checkJoinable(expr.right),
+            pos: expr.opPos,
+          };
+        }
         const left = this.checkNumber(expr.left);
         const right = this.checkNumber(expr.right);
         return {
@@ -827,6 +837,16 @@ class Checker {
     const value = this.checkExpr(expr);
     if (!isInt(value.type) || !assignable(value.type, to)) {
       throw new KotobunaError(message, expr.pos);
+    }
+    return value;
+  }
+
+  // 「つなげる」の値。文字列だけ
+  private checkJoinable(expr: Expr): TypedExpr {
+    const value = this.checkExpr(expr);
+    if (value.type !== "string") {
+      const hint = isNumeric(value.type) || value.type === "bool" ? "。先に「〜を文字列に変換した答え」にしてください" : "";
+      throw new KotobunaError(`つなげられるのは文字列だけです（${typeLabel(value.type)}はつなげられません）${hint}`, expr.pos);
     }
     return value;
   }

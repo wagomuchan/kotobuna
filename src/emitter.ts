@@ -1,4 +1,4 @@
-import type { BinaryOperator, CompareOperator, LogicOperator } from "./ast.ts";
+import type { ArithmeticOperator, CompareOperator, LogicOperator } from "./ast.ts";
 import type {
   FunctionInfo,
   ScalarType,
@@ -62,7 +62,7 @@ function elementOf(variable: Variable): ScalarType {
   return variable.type.element;
 }
 
-const BINARY_FUNCTIONS: Record<BinaryOperator, string> = {
+const BINARY_FUNCTIONS: Record<ArithmeticOperator, string> = {
   "+": "kb_add",
   "-": "kb_sub",
   "×": "kb_mul",
@@ -412,7 +412,7 @@ class Emitter {
     switch (expr.kind) {
       case "string":
         this.use("kb_string");
-        return `((kb_string){ U${toCString(expr.value)}, ${Array.from(expr.value).length} })`;
+        return `((kb_string){ U${toCString(expr.value)}, ${Array.from(expr.value).length}, NULL })`;
       case "int":
         return intLiteral(expr.value, expr.type);
       case "float":
@@ -454,6 +454,10 @@ class Emitter {
         const { values, prefix } = this.emitOperands([expr.left, expr.right]);
         return sequenced(prefix, `${func}(${values[0]}, ${values[1]}, ${positionArgs(expr.pos)})`);
       }
+      case "concat": {
+        const { values, prefix } = this.emitOperands([expr.left, expr.right]);
+        return sequenced(prefix, `${this.use("kb_concat_string")}(${values[0]}, ${values[1]}, ${positionArgs(expr.pos)})`);
+      }
       case "compare": {
         const op = COMPARE_OPERATORS[expr.op];
         const { values, prefix } = this.emitOperands([expr.left, expr.right]);
@@ -480,7 +484,7 @@ function intLiteral(value: bigint, type: ScalarType): string {
 function zeroValue(type: ScalarType): string {
   switch (type) {
     case "string":
-      return "((kb_string){ NULL, 0 })";
+      return "((kb_string){ NULL, 0, NULL })";
     case "bool":
       return "false";
     case "float64":
@@ -505,6 +509,7 @@ function containsCall(expr: TypedExpr): boolean {
     case "call":
       return true;
     case "binary":
+    case "concat":
     case "compare":
     case "logic":
       return containsCall(expr.left) || containsCall(expr.right);

@@ -42,9 +42,10 @@ export interface NameRef {
   pos: Position;
 }
 
-export type BinaryOperator = "+" | "-" | "×" | "÷" | "%";
+export type ArithmeticOperator = "+" | "-" | "×" | "÷" | "%";
+export type BinaryOperator = ArithmeticOperator | "つなげる";
 
-// 「２＋３」のような計算
+// 「２＋３」のような計算と、「「S」に”!”をつなげる」
 export interface BinaryExpr {
   kind: "binary";
   op: BinaryOperator;
