@@ -841,14 +841,16 @@ class Checker {
     return value;
   }
 
-  // 「つなげる」の値。文字列だけ
+  // 「つなげる」の値。数と真偽は、表示と同じ形の文字列にしてからつなげる
   private checkJoinable(expr: Expr): TypedExpr {
     const value = this.checkExpr(expr);
-    if (value.type !== "string") {
-      const hint = isNumeric(value.type) || value.type === "bool" ? "。先に「〜を文字列に変換した答え」にしてください" : "";
-      throw new KotobunaError(`つなげられるのは文字列だけです（${typeLabel(value.type)}はつなげられません）${hint}`, expr.pos);
+    if (value.type === "string") {
+      return value;
     }
-    return value;
+    if (isNumeric(value.type) || value.type === "bool") {
+      return { kind: "convert", type: "string", value, pos: expr.pos };
+    }
+    throw new KotobunaError(`${typeLabel(value.type)}はつなげられません（つなげられるのは文字列・数・真偽です）`, expr.pos);
   }
 
   // 計算に使う値。整数、64 ビット整数、小数
