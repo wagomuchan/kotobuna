@@ -171,7 +171,6 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 - 「〇番目」の 1 文字だけを書き換えることはできない。まるごと別の文字列に入れ替えること（「「S」を”banana”にする」）はできる。書き換えられないので、「文字列の「T」は「S」」のあとで「S」が変わっても「T」は変わらない
 - 文字列は「つなげる」でつなげる。書き換えるのか、答えを渡すだけなのかは、計算の「足す」と同じ決まりにする
 - 「繋げる」と漢字で書くことはあまりないので、ひらがなの「つなげる」で書く
-- 一部を取り出す書き方は、これから決める
 
 ```
 文字列の「S」は”ABC”
@@ -183,6 +182,16 @@ Kotobuna の独自性は、次の組み合わせにあると考えています�
 - 「A と B をつなげる」で行を終えると、A と B のどちらを書き換えるか二通りに取れるので、エラーにする（「足す」と同じ）
 - 数や真偽をつなげるときは、「表示」と同じ形の文字列にしてからつなげる（「”ABC”と１２３をつなげて表示」は「ABC123」）。「つなげる」は文字列をつなげる意味しかないので、数として計算したいのかと迷うことがないため。変数の型は変わらないので、整数の変数に文字列をつなげて書き換えようとするとエラーにする
 - 文字列の ＋ は使えない。「”1”＋”2”」が「3」ではなく「12」になるのは、算数の感覚とずれるため
+
+```
+文字列の「S」は”ABCDEF”
+「S」の２番目から４番目までを表示                     ＃ BCD
+文字列の「T」は「S」の「i」番目から「S」の長さ番目まで  ＃ i 文字目から最後まで
+```
+
+- 「「S」の２番目から４番目まで」で、文字列の一部を取り出す。両はしを含む（2・3・4 番目の 3 文字）。「１から５まで繰り返す」で 5 も含むのと同じ
+- 数え方は「〇番目」と同じで 1 から数え、文字列の外を指したら実行中に日本語のエラーで止める。始めが終わりより後ろ（「４番目から３番目まで」）なら空の文字列にする。「４から３まで繰り返す」が一回も回らないのと同じ
+- 取り出せるのは文字列の一部だけ。配列の一部を取り出すことは、まだできない
 
 ### 変数
 
@@ -474,7 +483,6 @@ Kotobuna では、次のお約束を守って使ってもらいます。
 ## まだ決まっていないこと
 
 - 固定ファイルと記録の形式
-- 文字列の一部を取り出す書き方
 - 空白も含めて一行まるごと読む入力。第一版では作らず、問題を解いていて必要になったら決める
 
 ## 開発体制
@@ -554,7 +562,7 @@ Kotobuna's originality lies in this combination, which we could not find elsewhe
 - **Reserved words**: kept to a minimum — control (もし, なら, 違えば, 繰り返す, 間, 抜ける, 飛ばす, 次へ, 続ける, ずつ, 増やしながら, 減らしながら, にする), functions (とは, して, する, した, 返す, 終わる, 答え, 結果, 値, 配列), arithmetic (足す, 加える, 引く, かける, 割る, 増やす, 減らす, 余り, つなげる), comparison (等しい, 同じ, 違う, 大きい, 小さい, 超える, 以上, 以下, 未満, でない, ではない, かつ, または, もしくは), counters (個, 番目, 回), types (整数, ６４ビット整数, 小数, 真偽, 文字列), values (真, 偽), and AI box words (おまかせ, 例, 時間). Features like 表示 (print), 入力 (input), 和・積・商 (sum, product, quotient) and 個数・長さ・サイズ (length of an array) are built-in, not reserved words.
 - **Comments**: `＃` for a line, and lines of `＃＃＃` to enclose a block. Comments are for humans and are never sent to AI. A 「＃＃＃」 block left open at the end of the file is an error.
 - **Types**: strict and fixed-width — 整数 = `int32_t`, ６４ビット整数 = `int64_t`, 小数 = `double`, 真偽 = `bool`, 文字列 = `kb_string` (a sequence of `char32_t` with its length). There is no separate character type; one character is a string of length 1. Unsigned integers are left out of the first version because they invite mistakes. 整数 is widened to ６４ビット整数 automatically when they are mixed (never the other way); number literals fit either type. Mixing an integer with 小数 in a calculation or comparison makes it 小数, but an integer-only result cannot be stored in a 小数 variable (「小数の「x」は「a」÷２」 is an error, because 7÷2 would silently be 3); write 「「a」÷２．０」 instead. 小数 literals are written as 「１．５」 (input may also use exponents such as 1e-5); 小数 is printed in the shortest form that reads back as the same value, with 3.0 shown as 「3.0」; division by zero and results too large for 小数 stop with a Japanese error; ％ works on 小数 like C's fmod; comparing 小数 with ＝ or ≠ gives a warning; converting 小数 to an integer truncates toward zero. 真偽 values are written and printed as 真 and 偽; 「でない」 or 「ではない」 after a 真偽 value or a condition negates it. Conversions are written 「「合計」を整数に変換して表示」 or 「〜を整数に変換した答え」, and a value that does not fit stops the program with a Japanese error. Numbers and 真偽 convert to 文字列 in the same form as 表示 prints them, and 文字列 converts to numbers by the same rules as reading input.
-- **Strings**: the 文字列 type is available from the first version: variables, input, printing, comparison, length and taking the n-th character (as a string of length 1). Length is always counted in characters (Unicode code points). Input strings are read up to a space or newline, as written (no normalization). Strings compare with ＝ ≠ and, by code point order, ＜ ＞ ≦ ≧. A single character of a string cannot be changed; a variable can only be given a whole new string. Strings are joined with the word つなげる (written in hiragana), following the same rules as 足す: 「「S」に”!”をつなげる」 updates 「S」, 「「S」と”!”をつなげて表示」 only passes the result on, and 「「S」と「T」をつなげた答え」 is a value. Numbers and 真偽 values are turned into the same text 表示 prints before joining (「”ABC”と１２３をつなげて表示」 prints ABC123); a variable's type never changes, so joining onto an integer variable is an error. ＋ cannot be used on strings, so that ”1”＋”2” never silently means 「12」. Slicing is still to be designed.
+- **Strings**: the 文字列 type is available from the first version: variables, input, printing, comparison, length and taking the n-th character (as a string of length 1). Length is always counted in characters (Unicode code points). Input strings are read up to a space or newline, as written (no normalization). Strings compare with ＝ ≠ and, by code point order, ＜ ＞ ≦ ≧. A single character of a string cannot be changed; a variable can only be given a whole new string. Strings are joined with the word つなげる (written in hiragana), following the same rules as 足す: 「「S」に”!”をつなげる」 updates 「S」, 「「S」と”!”をつなげて表示」 only passes the result on, and 「「S」と「T」をつなげた答え」 is a value. Numbers and 真偽 values are turned into the same text 表示 prints before joining (「”ABC”と１２３をつなげて表示」 prints ABC123); a variable's type never changes, so joining onto an integer variable is an error. ＋ cannot be used on strings, so that ”1”＋”2” never silently means 「12」. 「「S」の２番目から４番目まで」 takes part of a string, including both ends; positions count from 1 and out-of-range positions stop the program with a Japanese error, while a start after the end (「４番目から３番目まで」) gives an empty string, just as 「４から３まで繰り返す」 runs zero times. Only strings can be sliced, not arrays.
 - **Variables**: declared as 「型の「名前」は値」 (e.g. 整数の「個数」は３) and reassigned with 「「名前」を値にする」. A variable must always be given an initial value. A variable created inside an indented block can be used only inside it, and a variable may not reuse the name of a variable from an outer block. A variable that is never read gets a warning (parameters and loop counters excepted).
 - **Printing**: 表示 prints a value followed by a newline. Values joined with と (「「a」と「b」を表示」) and whole arrays are printed on one line, separated by spaces.
 - **Arithmetic**: ＋, －, ×, ÷ and ％ (remainder) follow the order of school arithmetic, with parentheses first. Arithmetic can also be written in words, and many phrasings are accepted: 「A に B を足す／加える」, 「A から B を引く」, 「A に B をかける」, 「A を B で割る」, 「A を B 増やす／減らす」, 「A を B で割った余り」, 「A と B の和／積」 and 「A を B で割った商」, in any order. Phrasings that can be read two ways, such as using 「A と B を足す」 to update a variable, are rejected with a suggestion. A line with only a symbolic expression is an error; symbols never update a variable. The て-form (「足して」) only passes its result on, into the one place the next word has left empty (more than one empty place is an error); only a line ending in the plain form updates a variable. An unparenthesized symbolic expression as the first value of word arithmetic (「１＋「N」を１０で割った余り」) is an error because it can be read two ways; parentheses decide which comes first. Integer arithmetic stays within integers: division truncates toward zero and the remainder follows C (－７÷２ is -3 and －７％２ is -1). Division by zero and overflow stop the program with a Japanese error.
@@ -619,7 +627,6 @@ Solving competitive-programming-style problems that use only standard input and 
 ## Open questions
 
 - The formats of the fixed file and the record
-- Slicing strings
 - Reading a whole line of input, spaces included. Not in the first version; to be decided if a problem needs it
 
 ## How Kotobuna itself is built

@@ -79,6 +79,16 @@ export interface IndexExpr {
   counterPos: Position; // 「番目」の場所
 }
 
+// 「「S」の２番目から４番目まで」。文字列の一部
+export interface SliceExpr {
+  kind: "slice";
+  value: Expr;
+  from: Expr;
+  to: Expr;
+  pos: Position; // 文字列の場所
+  counterPos: Position; // 一つ目の「番目」の場所
+}
+
 // 「「A」の個数」「「A」の長さ」「「A」のサイズ」
 export interface LengthExpr {
   kind: "length";
@@ -139,6 +149,7 @@ export type Expr =
   | NegateExpr
   | InputExpr
   | IndexExpr
+  | SliceExpr
   | LengthExpr
   | CallExpr
   | TypeRefExpr

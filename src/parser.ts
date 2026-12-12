@@ -1125,7 +1125,14 @@ class LineParser {
         this.index++; // 「の」
         const index = this.parseExpr();
         const counter = this.next(); // 「番目」
-        result = { kind: "index", array: result, index, pos: array.pos, counterPos: counter.pos } satisfies IndexExpr;
+        if (this.atSliceEnd()) {
+          this.index++; // 「から」
+          const to = this.parseExpr();
+          this.index += 2; // 「番目」「まで」
+          result = { kind: "slice", value: result, from: index, to, pos: array.pos, counterPos: counter.pos };
+        } else {
+          result = { kind: "index", array: result, index, pos: array.pos, counterPos: counter.pos } satisfies IndexExpr;
+        }
       } else if (isGrammar(this.peek(), "の") && isLengthWord(this.tokens.at(this.index + 1))) {
         this.index++; // 「の」
         const word = this.next();
@@ -1137,14 +1144,25 @@ class LineParser {
   }
 
   private atIndexAccess(): boolean {
-    if (!isGrammar(this.peek(), "の")) {
+    return isGrammar(this.peek(), "の") && this.findCounter(this.index + 1) !== null;
+  }
+
+  // 「〇番目から〇番目まで」の「から〇番目まで」
+  private atSliceEnd(): boolean {
+    if (!isGrammar(this.peek(), "から")) {
       return false;
     }
+    const counter = this.findCounter(this.index + 1);
+    return counter !== null && isGrammar(this.tokens.at(counter + 1), "まで");
+  }
+
+  // start から番号の式が続いて「番目」で終わるなら、その「番目」の場所。そうでなければ null
+  private findCounter(start: number): number | null {
     let depth = 0;
-    for (let i = this.index + 1; i < this.tokens.length; i++) {
+    for (let i = start; i < this.tokens.length; i++) {
       const token = this.tokens[i];
       if (depth === 0 && isGrammar(token, "番目")) {
-        return i > this.index + 1;
+        return i > start ? i : null;
       }
       if (isGrammar(token, "の") && isLengthWord(this.tokens.at(i + 1))) {
         i++; // 「「A」の「A」の長さ番目」のように、番号に個数を使うとき
@@ -1152,14 +1170,14 @@ class LineParser {
         depth++;
       } else if (isSymbol(token, ")")) {
         if (depth === 0) {
-          return false;
+          return null;
         }
         depth--;
       } else if (depth === 0 && !isExpressionToken(token)) {
-        return false;
+        return null;
       }
     }
-    return false;
+    return null;
   }
 
   // かっこの中で、「）」が来る前に続きが読めなくなったときは、かっこを閉じ忘れたと考える

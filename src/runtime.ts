@@ -657,6 +657,25 @@ define(
 }`,
 );
 
+// 「「S」の２番目から４番目まで」。両はしを含む。始めが終わりより後ろなら空の文字列（「４から３まで繰り返す」が一回も回らないのと同じ）
+define(
+  "kb_slice_string",
+  ["kb_string", "kb_index_error"],
+  `static kb_string kb_slice_string(kb_string s, int64_t from, int64_t to, const char *name, int line, int column)
+{
+    if (from > to) {
+        return (kb_string){ U"", 0, NULL };
+    }
+    if (from < 1 || from > s.length) {
+        kb_index_error(from, s.length, name, "文字", line, column);
+    }
+    if (to > s.length) {
+        kb_index_error(to, s.length, name, "文字", line, column);
+    }
+    return (kb_string){ s.chars + (from - 1), (int32_t)(to - from + 1), s.buffer };
+}`,
+);
+
 // 入力から文字列を一つ読む。長さに上限はない。読んだ文字列はプログラムの終わりまで使える
 define(
   "kb_input_string",

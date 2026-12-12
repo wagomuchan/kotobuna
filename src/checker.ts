@@ -69,6 +69,7 @@ export type TypedExpr =
   | { kind: "variable"; type: Type; variable: Variable }
   | { kind: "index"; type: ScalarType; variable: Variable; index: TypedExpr; pos: Position }
   | { kind: "charAt"; type: "string"; value: TypedExpr; name: string; index: TypedExpr; pos: Position } // 文字列の「〇番目」
+  | { kind: "slice"; type: "string"; value: TypedExpr; name: string; from: TypedExpr; to: TypedExpr; pos: Position }
   | { kind: "stringLength"; type: "int32"; value: TypedExpr } // 文字列の長さ
   | { kind: "length"; type: "int32"; variable: Variable }
   | { kind: "call"; type: ScalarType; call: TypedCall }
@@ -706,6 +707,16 @@ class Checker {
         const name = expr.array.kind === "name" ? expr.array.name : "文字列";
         const index = this.checkInteger(expr.index, "「〇番目」の数は整数で書いてください");
         return { kind: "charAt", type: "string", value, name, index, pos: expr.pos };
+      }
+      case "slice": {
+        const value = this.checkExpr(expr.value);
+        if (value.type !== "string") {
+          throw new KotobunaError("「〇番目から〇番目まで」で取り出せるのは、文字列の一部だけです", expr.counterPos);
+        }
+        const name = expr.value.kind === "name" ? expr.value.name : "文字列";
+        const from = this.checkInteger(expr.from, "「〇番目」の数は整数で書いてください");
+        const to = this.checkInteger(expr.to, "「〇番目」の数は整数で書いてください");
+        return { kind: "slice", type: "string", value, name, from, to, pos: expr.pos };
       }
       case "typeRef":
         throw new KotobunaError(`型の名前「${expr.typeName}」は、「〜を${expr.typeName}に変換」のときだけ書けます`, expr.pos);
