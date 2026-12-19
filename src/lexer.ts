@@ -341,6 +341,7 @@ function unitEnd(chars: string[], start: number): number {
 function readTokens(items: Item[], line: number): Token[] {
   const tokens: Token[] = [];
   let i = 0;
+  let wordEnd = -1; // 漢字・カタカナの塊（関数の名前など）が終わった場所。送り仮名をつけたかを調べるのに使う
 
   while (i < items.length) {
     const item = items[i];
@@ -405,6 +406,7 @@ function readTokens(items: Item[], line: number): Token[] {
       rejectKanjiSpelling(items, i, run, pos);
       if (okurigana === null) {
         tokens.push({ kind: "word", text: run, surface, pos });
+        wordEnd = i + Array.from(surface).length;
       } else {
         tokens.push({ kind: "grammar", text: RESERVED_WORDS.get(okurigana) ?? okurigana, surface, pos });
       }
@@ -415,7 +417,16 @@ function readTokens(items: Item[], line: number): Token[] {
     if (HIRAGANA.test(item.char)) {
       const surface = matchKanaWord(items, i, pos);
       if (surface === null) {
-        throw new KotobunaError(`「${takeWhile(items, i, HIRAGANA)}」は知らない言葉です`, pos);
+        const unknown = takeWhile(items, i, HIRAGANA);
+        const previous = tokens.at(-1);
+        if (previous !== undefined && previous.kind === "word" && i === wordEnd) {
+          // 「最大値求める」のように、関数の名前に送り仮名をつけたとき
+          throw new KotobunaError(
+            `「${previous.surface}${unknown}」の「${unknown}」は知らない言葉です。関数の名前には送り仮名（ひらがな）を使えません。「最大値計算」のように、漢字かカタカナだけでつけてください`,
+            previous.pos,
+          );
+        }
+        throw new KotobunaError(`「${unknown}」は知らない言葉です`, pos);
       }
       tokens.push({ kind: "grammar", text: KANA_START_WORDS.get(surface) ?? surface, surface, pos });
       i += Array.from(surface).length;
