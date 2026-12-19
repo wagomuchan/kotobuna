@@ -14,6 +14,7 @@ export interface CalcVerb {
   name: string; // エラーで見せる形
   example: string;
   patterns: CalcPattern[];
+  answer?: { word: string; example: string }; // 「足した答え」のように値にする形。書き換えるだけの言葉にはない
 }
 
 export const CALC_VERBS = new Map<string, CalcVerb>([
@@ -27,6 +28,7 @@ export const CALC_VERBS = new Map<string, CalcVerb>([
         { left: "に", right: "を", rewrites: true },
         { left: "と", right: "を", rewrites: false },
       ],
+      answer: { word: "足した", example: "「a」と「b」を足した答え" },
     },
   ],
   [
@@ -36,6 +38,7 @@ export const CALC_VERBS = new Map<string, CalcVerb>([
       name: "加える",
       example: "「合計」に５を加える",
       patterns: [{ left: "に", right: "を", rewrites: true }],
+      answer: { word: "加えた", example: "「a」に「b」を加えた答え" },
     },
   ],
   [
@@ -45,6 +48,7 @@ export const CALC_VERBS = new Map<string, CalcVerb>([
       name: "引く",
       example: "「合計」から５を引く",
       patterns: [{ left: "から", right: "を", rewrites: true }],
+      answer: { word: "引いた", example: "「a」から「b」を引いた答え" },
     },
   ],
   [
@@ -57,6 +61,7 @@ export const CALC_VERBS = new Map<string, CalcVerb>([
         { left: "に", right: "を", rewrites: true },
         { left: "と", right: "を", rewrites: false },
       ],
+      answer: { word: "かけた", example: "「a」と「b」をかけた答え" },
     },
   ],
   [
@@ -66,6 +71,7 @@ export const CALC_VERBS = new Map<string, CalcVerb>([
       name: "割る",
       example: "「合計」を２で割る",
       patterns: [{ left: "を", right: "で", rewrites: true }],
+      answer: { word: "割った", example: "「a」を「b」で割った答え" },
     },
   ],
   [
@@ -78,6 +84,7 @@ export const CALC_VERBS = new Map<string, CalcVerb>([
         { left: "に", right: "を", rewrites: true },
         { left: "と", right: "を", rewrites: false },
       ],
+      answer: { word: "つなげた", example: "「S」と「T」をつなげた答え" },
     },
   ],
   [
@@ -99,6 +106,11 @@ export const CALC_VERBS = new Map<string, CalcVerb>([
     },
   ],
 ]);
+
+// 「足した」「割った」のような「〜した答え」の形と、その計算の言葉
+export const ANSWER_FORMS = new Map(
+  [...CALC_VERBS.values()].flatMap((verb): [string, CalcVerb][] => (verb.answer === undefined ? [] : [[verb.answer.word, verb]])),
+);
 
 // 「〜して」の形と、元の形
 export const TE_FORMS = new Map([

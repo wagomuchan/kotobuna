@@ -24,6 +24,7 @@ import type {
 import { KotobunaError, type Position } from "./error.ts";
 import type { Line, Token } from "./lexer.ts";
 import {
+  ANSWER_FORMS,
   CALC_VERBS,
   COMPARE_WORDS,
   PRODUCT,
@@ -866,10 +867,10 @@ class LineParser {
         );
       }
       if (token !== undefined && token.kind === "grammar" && (CALC_VERBS.has(token.text) || TE_FORMS.has(token.text))) {
-        const isJoin = (TE_FORMS.get(token.text) ?? token.text) === "つなげる";
-        const example = isJoin ? "「「S」と「T」をつなげた答え」" : "「「a」と「b」の和」";
+        const verb = CALC_VERBS.get(TE_FORMS.get(token.text) ?? token.text);
+        const example = verb?.answer?.example ?? SUM.example;
         throw new KotobunaError(
-          `ここでは「${token.surface}」は使えません。値にしたいときは${example}のような書き方を使ってください`,
+          `ここでは「${token.surface}」は使えません。値にしたいときは「${example}」のような書き方を使ってください`,
           token.pos,
         );
       }
@@ -914,8 +915,10 @@ class LineParser {
       this.index += 2; // 「した」「答え」
       return this.parseCallNoun(token, pending);
     }
-    if (isGrammar(token, "つなげた")) {
-      return this.parseJoinNoun(token, pending);
+    const verb = token.kind === "grammar" ? ANSWER_FORMS.get(token.text) : undefined;
+    // 「割った」は「割った余り」「割った商」にもなるので、「答え」が続くときだけ
+    if (verb?.answer !== undefined && (isAnswerWord(this.peek()) || !isGrammar(token, "割った"))) {
+      return this.parseCalcAnswer(verb, token, pending, verb.answer.example);
     }
     const noun = this.readNoun(token);
 
@@ -950,35 +953,35 @@ class LineParser {
     };
   }
 
-  // 「「S」と「T」をつなげた答え」「「S」に「T」をつなげた答え」
-  private parseJoinNoun(token: Token, pending: Argument[]): Expr {
+  // 「「a」と「b」を足した答え」「「S」と「T」をつなげた答え」のように、計算の言葉で作る値。変数は書き換えない
+  private parseCalcAnswer(verb: CalcVerb, token: Token, pending: Argument[], example: string): Expr {
     if (!isAnswerWord(this.peek())) {
-      throw new KotobunaError(`「${token.surface}」のあとに「答え」が必要です（例：「S」と「T」をつなげた答え）`, token.pos);
+      throw new KotobunaError(`「${token.surface}」のあとに「答え」が必要です（例：${example}）`, token.pos);
     }
     this.index++;
-    // 前に書いた「値＋助詞」のうち、「を」と、「に」か「と」のものを後ろから使う
+    // 前に書いた「値＋助詞」のうち、どれかの形に当てはまるものを後ろから使う
     const taken: Argument[] = [];
     while (taken.length < 2 && pending.length > 0) {
       const last = pending[pending.length - 1];
-      const usable = ["を", "に", "と"].includes(last.particle);
-      const sameRole = taken.some((arg) => (arg.particle === "を") === (last.particle === "を"));
-      if (!usable || sameRole) {
+      const particles = [last.particle, ...taken.map((arg) => arg.particle)];
+      if (!verb.patterns.some((pattern) => fitsPattern(pattern, particles))) {
         break;
       }
       taken.unshift(last);
       pending.pop();
     }
-    const left = taken.find((arg) => arg.particle !== "を");
-    const right = taken.find((arg) => arg.particle === "を");
-    if (left === undefined || right === undefined) {
-      throw new KotobunaError(`「${token.surface}答え」の使い方が違います（例：「S」と「T」をつなげた答え）`, token.pos);
+    const particles = taken.map((arg) => arg.particle);
+    const pattern = taken.length === 2 ? verb.patterns.find((p) => fitsPattern(p, particles)) : undefined;
+    if (pattern === undefined) {
+      throw new KotobunaError(`「${token.surface}答え」の使い方が違います（例：${example}）`, token.pos);
     }
     if (isBareCalc(taken[0].value)) {
       throw new KotobunaError(AMBIGUOUS_ORDER, taken[0].value.pos);
     }
+    const [left, right] = taken[0].particle === pattern.left ? taken : [taken[1], taken[0]];
     return {
       kind: "binary",
-      op: "つなげる",
+      op: verb.op,
       left: left.value,
       right: right.value,
       pos: taken[0].value.pos,
@@ -1028,7 +1031,7 @@ class LineParser {
         this.index++;
         return head.text === "商" ? QUOTIENT : REMAINDER;
       }
-      throw new KotobunaError(`「${token.surface}」のあとに「余り」か「商」が必要です`, token.pos);
+      throw new KotobunaError(`「${token.surface}」のあとに「答え」「余り」「商」のどれかが必要です`, token.pos);
     }
     // 「余り」「商」だけを書いたとき
     const noun = token.text === "商" ? QUOTIENT : REMAINDER;
@@ -1308,7 +1311,12 @@ function isNounStart(token: Token): boolean {
   if (token.kind === "word") {
     return token.text === "和" || token.text === "積" || token.text === "商";
   }
-  return isGrammar(token, "割った") || isGrammar(token, "余り") || isGrammar(token, "つなげた");
+  return (token.kind === "grammar" && ANSWER_FORMS.has(token.text)) || isGrammar(token, "余り");
+}
+
+// 書かれている助詞が、その形の助詞に一つずつ当てはまるか
+function fitsPattern(pattern: CalcPattern, particles: string[]): boolean {
+  return new Set(particles).size === particles.length && particles.every((p) => p === pattern.left || p === pattern.right);
 }
 
 function logicOperatorOf(token: Token | undefined): LogicOperator | null {
