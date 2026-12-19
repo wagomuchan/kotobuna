@@ -13,6 +13,7 @@ import type {
   IndexExpr,
   LogicOperator,
   Program,
+  SortStatement,
   Statement,
 } from "./ast.ts";
 import { KotobunaError, type KotobunaWarning, type Position } from "./error.ts";
@@ -97,6 +98,7 @@ export type TypedStatement =
   | { kind: "declareArray"; variable: Variable; size: TypedExpr; value: TypedExpr | null; line: number; pos: Position }
   | { kind: "assign"; target: TypedTarget; value: TypedExpr; line: number }
   | { kind: "print"; values: TypedExpr[]; line: number } // 空白で区切って 1 行に表示する
+  | { kind: "sort"; variable: Variable; descending: boolean; line: number }
   | { kind: "call"; call: TypedCall; line: number }
   | { kind: "evaluate"; value: TypedExpr; line: number } // 答えを使わない「変換」
   | { kind: "return"; value: TypedExpr | null; line: number }
@@ -329,6 +331,8 @@ class Checker {
         return this.checkDeclareArray(statement);
       case "assign":
         return this.checkAssign(statement);
+      case "sort":
+        return this.checkSort(statement);
       case "call":
         return this.checkCall(statement);
       case "if":
@@ -456,6 +460,26 @@ class Checker {
     }
     const value = this.checkValueFor(variable.type, statement.value, `「${target.name}」`);
     return { kind: "assign", target: { kind: "variable", variable }, value, line };
+  }
+
+  // 「「A」を小さい順に並べる」。整数・64 ビット整数・小数・文字列の配列を、そのまま書き換える
+  private checkSort(statement: SortStatement): TypedStatement {
+    const target = statement.target;
+    if (target.kind !== "name") {
+      throw new KotobunaError("並べられるのは、「」で名前を書いた配列だけです", target.pos);
+    }
+    const variable = this.lookup(target.name, target.pos);
+    if (typeof variable.type === "string") {
+      throw new KotobunaError(`「${target.name}」は配列ではないので、並べられません`, target.pos);
+    }
+    if (variable.readonly === "parameter") {
+      throw new KotobunaError(`「${target.name}」は引数なので、中身も書き換えられません`, target.pos);
+    }
+    if (variable.type.element === "bool") {
+      throw new KotobunaError("真偽の配列は並べられません", target.pos);
+    }
+    variable.read = true;
+    return { kind: "sort", variable, descending: statement.descending, line: statement.pos.line };
   }
 
   private checkCall(statement: CallStatement): TypedStatement {

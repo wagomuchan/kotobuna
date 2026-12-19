@@ -1104,3 +1104,38 @@ define(
     return (kb_string){ buffer->chars, (int32_t)length, buffer };
 }`,
 );
+
+// 「「A」を小さい順に並べる」「「A」を大きい順に並べる」。C の qsort で並べる
+for (const [t, c] of [
+  ["int32", "int32_t"],
+  ["int64", "int64_t"],
+  ["float64", "double"],
+  ["string", "kb_string"],
+]) {
+  const compare =
+    t === "string"
+      ? "return kb_compare_string(*(const kb_string *)a, *(const kb_string *)b);"
+      : `${c} x = *(const ${c} *)a;
+    ${c} y = *(const ${c} *)b;
+    return (x > y) - (x < y);`;
+  define(
+    `kb_sort_${t}`,
+    t === "string" ? [`kb_array_${t}`, "kb_compare_string"] : [`kb_array_${t}`],
+    `static int kb_up_${t}(const void *a, const void *b)
+{
+    ${compare}
+}
+
+static int kb_down_${t}(const void *a, const void *b)
+{
+    return kb_up_${t}(b, a);
+}
+
+static void kb_sort_${t}(kb_array_${t} array, bool descending)
+{
+    if (array.length > 1) {
+        qsort(array.items, (size_t)array.length, sizeof(${c}), descending ? kb_down_${t} : kb_up_${t});
+    }
+}`,
+  );
+}

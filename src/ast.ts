@@ -200,6 +200,14 @@ export interface AssignStatement {
   value: Expr;
 }
 
+// 「「A」を小さい順に並べる」「「A」を大きい順に並べる」
+export interface SortStatement {
+  kind: "sort";
+  target: Expr;
+  descending: boolean;
+  pos: Position; // 「並べる」の場所
+}
+
 // 「もし〜なら」「違えばもし〜なら」の一つ一つ
 export interface IfBranch {
   condition: Expr;
@@ -292,6 +300,7 @@ export type Statement =
   | DeclareStatement
   | ArrayDeclareStatement
   | AssignStatement
+  | SortStatement
   | IfStatement
   | RepeatStatement
   | ForStatement

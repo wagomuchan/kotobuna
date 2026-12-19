@@ -277,6 +277,10 @@ class Emitter {
       }
       case "assign":
         return this.emitAssign(statement.target, statement.value);
+      case "sort": {
+        const sort = this.use(requireRuntime("kb_sort", elementOf(statement.variable)));
+        return `${sort}(${cName(statement.variable)}, ${statement.descending});`;
+      }
       case "print":
         return this.emitPrint(statement.values);
     }

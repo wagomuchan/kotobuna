@@ -19,6 +19,7 @@ import type {
   Program,
   RepeatStatement,
   ReturnStatement,
+  SortStatement,
   Statement,
 } from "./ast.ts";
 import { KotobunaError, type Position } from "./error.ts";
@@ -192,6 +193,11 @@ class BlockReader {
     }
     return this.parseBlock(indent + 1);
   }
+}
+
+// 「小さい順に」「大きい順に」
+interface SortOrder {
+  descending: boolean;
 }
 
 // 「〜して」で次に渡す答え
@@ -523,6 +529,7 @@ class LineParser {
   private parseSentence(): Statement {
     let pending: Argument[] = [];
     let piped: Piped | null = null;
+    let sortOrder: SortOrder | null = null;
 
     while (true) {
       const token = this.peek();
@@ -560,6 +567,21 @@ class LineParser {
       }
 
       this.index++;
+      if (this.atSortOrder(token)) {
+        sortOrder = { descending: isGrammar(token, "大きい") };
+        this.index += 2; // 「順」「に」
+        continue;
+      }
+      if (isGrammar(token, "並べる")) {
+        this.expectEnd(`「${token.surface}」のあとには何も書けません`);
+        return finishSort(pending, piped, sortOrder, token);
+      }
+      if (isGrammar(token, "並べて")) {
+        throw new KotobunaError(
+          `「${token.surface}」は使えません。「「A」を小さい順に並べる」で並べてから使ってください`,
+          token.pos,
+        );
+      }
       const teBase = TE_FORMS.get(grammarText(token));
       const verb = CALC_VERBS.get(teBase ?? grammarText(token));
       if (verb !== undefined && teBase !== undefined) {
@@ -597,6 +619,15 @@ class LineParser {
       this.rejectCloseParen(token);
       throw new KotobunaError(`「${token.surface}」の前に値が必要です`, token.pos);
     }
+  }
+
+  // 「小さい順に」「大きい順に」。token はもう読んだ「小さい」「大きい」
+  private atSortOrder(token: Token): boolean {
+    return (
+      (isGrammar(token, "小さい") || isGrammar(token, "大きい")) &&
+      isWord(this.peek(), "順") &&
+      isGrammar(this.tokens.at(this.index + 1), "に")
+    );
   }
 
   private endedTooEarly(piped: Piped | null): KotobunaError {
@@ -1291,6 +1322,20 @@ function isPrimaryStart(token: Token): boolean {
 
 function isAnswerWord(token: Token | undefined): boolean {
   return isGrammar(token, "答え") || isWord(token, "結果") || isWord(token, "値");
+}
+
+// 「「A」を小さい順に並べる」。並べる配列は「を」で一つだけ
+function finishSort(pending: Argument[], piped: Piped | null, order: SortOrder | null, token: Token): SortStatement {
+  if (piped !== null) {
+    throw new KotobunaError(`「${piped.token.surface}」の答えは並べられません。配列を「を」で書いてください`, token.pos);
+  }
+  if (pending.length !== 1 || pending[0].particle !== "を") {
+    throw new KotobunaError(`何を並べるのかを「を」で一つだけ書いてください（例：「A」を小さい順に${token.surface}）`, token.pos);
+  }
+  if (order === null) {
+    throw new KotobunaError(`どの順に並べるのかが必要です（例：「A」を小さい順に${token.surface}、「A」を大きい順に${token.surface}）`, token.pos);
+  }
+  return { kind: "sort", target: pending[0].value, descending: order.descending, pos: token.pos };
 }
 
 // 「返す」の値は、「を」の値か「〜して」の答えのどちらか一つ
