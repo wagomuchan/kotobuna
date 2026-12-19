@@ -71,6 +71,7 @@ export type TypedExpr =
   | { kind: "index"; type: ScalarType; variable: Variable; index: TypedExpr; pos: Position }
   | { kind: "charAt"; type: "string"; value: TypedExpr; name: string; index: TypedExpr; pos: Position } // 文字列の「〇番目」
   | { kind: "slice"; type: "string"; value: TypedExpr; name: string; from: TypedExpr; to: TypedExpr; pos: Position }
+  | { kind: "search"; type: "int32"; needle: TypedExpr; haystack: TypedExpr } // 見つかった場所。なければ 0
   | { kind: "stringLength"; type: "int32"; value: TypedExpr } // 文字列の長さ
   | { kind: "length"; type: "int32"; variable: Variable }
   | { kind: "call"; type: ScalarType; call: TypedCall }
@@ -741,6 +742,20 @@ class Checker {
         const from = this.checkInteger(expr.from, "「〇番目」の数は整数で書いてください");
         const to = this.checkInteger(expr.to, "「〇番目」の数は整数で書いてください");
         return { kind: "slice", type: "string", value, name, from, to, pos: expr.pos };
+      }
+      case "search": {
+        const needle = this.checkExpr(expr.needle);
+        const haystack = this.checkExpr(expr.haystack);
+        if (typeof haystack.type !== "string") {
+          throw new KotobunaError("配列の中を「何番目か」で探すことは、まだできません", expr.wordPos);
+        }
+        if (haystack.type !== "string") {
+          throw new KotobunaError(`「何番目か」で探せるのは文字列の中だけです（${typeLabel(haystack.type)}の中は探せません）`, expr.wordPos);
+        }
+        if (needle.type !== "string") {
+          throw new KotobunaError(`探すものは文字列で書いてください（${typeLabel(needle.type)}は探せません）`, expr.pos);
+        }
+        return { kind: "search", type: "int32", needle, haystack };
       }
       case "typeRef":
         throw new KotobunaError(`型の名前「${expr.typeName}」は、「〜を${expr.typeName}に変換」のときだけ書けます`, expr.pos);

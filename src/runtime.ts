@@ -676,6 +676,27 @@ define(
 }`,
 );
 
+// 「「文字」が「英字」の何番目か」。前から探して、いちばん前に見つかった場所（1 から数える）。見つからなければ 0
+define(
+  "kb_search_string",
+  ["kb_string"],
+  `static int32_t kb_search_string(kb_string needle, kb_string haystack)
+{
+    if (needle.length == 0) {
+        return 1; /* 空の文字列は、いちばん前で見つかったことにする */
+    }
+    if (needle.length > haystack.length) {
+        return 0;
+    }
+    for (int32_t start = 0; start <= haystack.length - needle.length; start++) {
+        if (memcmp(haystack.chars + start, needle.chars, (size_t)needle.length * sizeof(char32_t)) == 0) {
+            return start + 1;
+        }
+    }
+    return 0;
+}`,
+);
+
 // 入力から文字列を一つ読む。長さに上限はない。読んだ文字列はプログラムの終わりまで使える
 define(
   "kb_input_string",

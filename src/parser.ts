@@ -18,6 +18,7 @@ import type {
   NameRef,
   Program,
   RepeatStatement,
+  SearchExpr,
   ReturnStatement,
   SortStatement,
   Statement,
@@ -921,11 +922,29 @@ class LineParser {
 
   // 値を一つ読む。「割った余り」や「和」のときは、前に書いた「値＋助詞」から値を作る
   private parseValue(pending: Argument[]): Expr {
-    const token = this.peek();
-    if (token !== undefined && this.atNounStart()) {
-      return this.parseExpr(this.parseNoun(pending));
+    const value = this.atNounStart() ? this.parseExpr(this.parseNoun(pending)) : this.parseExpr();
+    if (isGrammar(this.peek(), "の") && isWord(this.tokens.at(this.index + 1), "何番目")) {
+      return this.parseExpr(this.parseSearch(value, pending));
     }
-    return this.parseExpr();
+    return value;
+  }
+
+  // 「「文字」が「英字」の何番目か」。探すものは、前に「が」で書いた値
+  private parseSearch(haystack: Expr, pending: Argument[]): SearchExpr {
+    const word = this.tokens[this.index + 1];
+    if (!isGrammar(this.tokens.at(this.index + 2), "か")) {
+      throw new KotobunaError("「何番目」のあとに「か」が必要です（例：「文字」が「英字」の何番目か）", word.pos);
+    }
+    this.index += 3; // 「の」「何番目」「か」
+    const needle = pending.at(-1);
+    if (needle === undefined || needle.particle !== "が") {
+      throw new KotobunaError("何を探すのかを「が」で書いてください（例：「文字」が「英字」の何番目か）", word.pos);
+    }
+    pending.pop();
+    if (isBareCalc(needle.value)) {
+      throw new KotobunaError(AMBIGUOUS_ORDER, needle.value.pos);
+    }
+    return { kind: "search", needle: needle.value, haystack, pos: needle.value.pos, wordPos: word.pos };
   }
 
   // 「割った余り」「和」「積」「割った商」と、「〜した答え」「〜した結果」「〜した値」

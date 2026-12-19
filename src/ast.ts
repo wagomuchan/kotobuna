@@ -89,6 +89,15 @@ export interface SliceExpr {
   counterPos: Position; // 一つ目の「番目」の場所
 }
 
+// 「「文字」が「英字」の何番目か」。前から探して、いちばん前に見つかった場所
+export interface SearchExpr {
+  kind: "search";
+  needle: Expr;
+  haystack: Expr;
+  pos: Position; // 探すものの場所
+  wordPos: Position; // 「何番目」の場所
+}
+
 // 「「A」の個数」「「A」の長さ」「「A」のサイズ」
 export interface LengthExpr {
   kind: "length";
@@ -150,6 +159,7 @@ export type Expr =
   | InputExpr
   | IndexExpr
   | SliceExpr
+  | SearchExpr
   | LengthExpr
   | CallExpr
   | TypeRefExpr

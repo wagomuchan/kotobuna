@@ -438,6 +438,10 @@ class Emitter {
         const args = [...values, toCString(expr.name), positionArgs(expr.pos)];
         return sequenced(prefix, `${this.use("kb_slice_string")}(${args.join(", ")})`);
       }
+      case "search": {
+        const { values, prefix } = this.emitOperands([expr.needle, expr.haystack]);
+        return sequenced(prefix, `${this.use("kb_search_string")}(${values.join(", ")})`);
+      }
       case "stringLength":
         return `(${this.emitExpr(expr.value)}).length`;
       case "length":
@@ -533,6 +537,8 @@ function containsCall(expr: TypedExpr): boolean {
       return containsCall(expr.value) || containsCall(expr.index);
     case "slice":
       return containsCall(expr.value) || containsCall(expr.from) || containsCall(expr.to);
+    case "search":
+      return containsCall(expr.needle) || containsCall(expr.haystack);
     case "stringLength":
       return containsCall(expr.value);
     default:
