@@ -505,6 +505,7 @@ Kotobuna では、次のお約束を守って使ってもらいます。
 
 - 固定ファイルと記録の形式
 - 空白も含めて一行まるごと読む入力。第一版では作らず、問題を解いていて必要になったら決める
+- 表のような二次元の配列（「３行３列の整数の「マス」」「「マス」の「i」行「j」列目」のような書き方が候補）。いまは一列の配列で「（行－１）×列の数＋列 番目」と計算して書く。何度も必要になったら決める
 
 ## 開発体制
 
@@ -649,6 +650,7 @@ Solving competitive-programming-style problems that use only standard input and 
 
 - The formats of the fixed file and the record
 - Reading a whole line of input, spaces included. Not in the first version; to be decided if a problem needs it
+- Two-dimensional arrays (a candidate form is 「３行３列の整数の「マス」」 and 「「マス」の「i」行「j」列目」). For now, a grid is stored in a one-dimensional array at position (row − 1) × width + column. To be decided if problems often need it
 
 ## How Kotobuna itself is built
 
