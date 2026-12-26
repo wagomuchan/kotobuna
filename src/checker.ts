@@ -9,6 +9,7 @@ import type {
   Expr,
   ForStatement,
   FunctionDefinition,
+  Gathered,
   IfStatement,
   IndexExpr,
   LogicOperator,
@@ -810,8 +811,8 @@ class Checker {
             pos: expr.opPos,
           };
         }
-        const left = this.checkNumber(expr.left);
-        const right = this.checkNumber(expr.right);
+        const left = this.checkNumber(expr.left, expr.leftGathered, expr.op);
+        const right = this.checkNumber(expr.right, expr.rightGathered, expr.op);
         return {
           kind: "binary",
           type: widerType(left.type, right.type),
@@ -904,9 +905,18 @@ class Checker {
   }
 
   // 計算に使う値。整数、64 ビット整数、小数
-  private checkNumber(expr: Expr): { value: TypedExpr; type: NumericType } {
+  // gathered は、「和」などが「と」でさかのぼって集めた値のとき。見出しの文字列などを入れてしまったときに、かっこを案内する
+  private checkNumber(expr: Expr, gathered?: Gathered, op?: ArithmeticOperator): { value: TypedExpr; type: NumericType } {
     const value = this.checkExpr(expr);
     if (!isNumeric(value.type)) {
+      if (gathered !== undefined) {
+        const [does, cannot] = op === "×" ? ["かけます", "かけられません"] : ["足します", "足せません"];
+        throw new KotobunaError(
+          `「${gathered.word}」は、前に「と」で並んだ値を全部${does}。ここは${typeLabel(value.type)}なので${cannot}。` +
+            `別に使うときは、「”合計：”と（${gathered.example}）を表示」のように、「${gathered.word}」にする値を（）で囲んでください`,
+          expr.pos,
+        );
+      }
       throw new KotobunaError(`${typeLabel(value.type)}は計算に使えません`, expr.pos);
     }
     return { value, type: value.type };

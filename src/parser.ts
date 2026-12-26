@@ -11,6 +11,7 @@ import type {
   ForStatement,
   FunctionDefinition,
   FunctionParam,
+  Gathered,
   IfBranch,
   IfStatement,
   IndexExpr,
@@ -213,6 +214,8 @@ class LineParser {
   private readonly signatures: Signatures;
   private index: number;
   private readonly openParens: Token[] = []; // 今読んでいるかっこ
+  // 「〜の和」「〜した答え」のように、言葉の計算でひとまとまりになった値（かっこで囲んだものは入れない）
+  private readonly wordCalcs = new WeakSet<Expr>();
 
   constructor(tokens: Token[], signatures: Signatures, start = 0) {
     this.tokens = tokens;
@@ -735,6 +738,14 @@ class LineParser {
           token.pos,
         );
       }
+      const gathered = pending.map((arg) => gatheredIn(arg.value)).find((g) => g !== undefined);
+      if (gathered !== undefined) {
+        throw new KotobunaError(
+          `「${gathered.word}」が、前に「と」で並んだ値を全部使ったので、「${token.surface}」に渡す値が合いません。` +
+            `「${gathered.word}」にする値だけを（）で囲んでください（例：「”答え：”と（${gathered.example}）をつなげて表示」）`,
+          token.pos,
+        );
+      }
       throw new KotobunaError(`「${token.surface}」の使い方が違います（例：${example}）`, token.pos);
     }
     return index;
@@ -932,7 +943,11 @@ class LineParser {
 
   // 値を一つ読む。「割った余り」や「和」のときは、前に書いた「値＋助詞」から値を作る
   private parseValue(pending: Argument[]): Expr {
-    const value = this.atNounStart() ? this.parseExpr(this.parseNoun(pending)) : this.parseExpr();
+    const noun = this.atNounStart() ? this.parseNoun(pending) : null;
+    const value = this.parseExpr(noun);
+    if (noun !== null && value === noun) {
+      this.wordCalcs.add(value);
+    }
     if (isGrammar(this.peek(), "の") && isWord(this.tokens.at(this.index + 1), "何番目")) {
       return this.parseExpr(this.parseSearch(value, pending));
     }
@@ -983,7 +998,7 @@ class LineParser {
     const noun = this.readNoun(token);
 
     // 前に書いた「値＋助詞」のうち、後ろのものから使う
-    const taken = takeArguments(
+    const { taken, extras } = this.takeArguments(
       pending,
       (particles) => fitsPattern(noun, particles),
       (particles) => fillsPattern(noun, particles),
@@ -994,7 +1009,7 @@ class LineParser {
     if (isBareCalc(taken[0].value)) {
       throw new KotobunaError(AMBIGUOUS_ORDER, taken[0].value.pos);
     }
-    return foldArguments(noun.op, noun, taken, token.pos);
+    return foldArguments(noun.op, noun, taken, token.pos, extras, { word: noun.name, example: noun.example });
   }
 
   // 「「a」と「b」を足した答え」「「S」と「T」をつなげた答え」のように、計算の言葉で作る値。変数は書き換えない
@@ -1004,7 +1019,7 @@ class LineParser {
     }
     this.index++;
     // 前に書いた「値＋助詞」のうち、どれかの形に当てはまるものを後ろから使う
-    const taken = takeArguments(
+    const { taken, extras } = this.takeArguments(
       pending,
       (particles) => verb.patterns.some((p) => fitsPattern(p, particles)),
       (particles) => verb.patterns.some((p) => fillsPattern(p, particles)),
@@ -1017,7 +1032,38 @@ class LineParser {
     if (isBareCalc(taken[0].value)) {
       throw new KotobunaError(AMBIGUOUS_ORDER, taken[0].value.pos);
     }
-    return foldArguments(verb.op, pattern, taken, token.pos);
+    return foldArguments(verb.op, pattern, taken, token.pos, extras, { word: `${token.surface}答え`, example });
+  }
+
+  // 「和」「積」「〜した答え」に使う値を、前に書いた「値＋助詞」から後ろへ取り出す。返す値は書いた順
+  // 値がそろったあとも、「と」の値はさかのぼって使う（「１と２と３の和」は 6）。
+  // ただし「〜の和」のようにまとまった値のあとの「と」で区切る（「１と２の和と３と４の積」は 3 と 12）
+  // extras は、値がそろったあとに取り出した値
+  private takeArguments(
+    pending: Argument[],
+    fits: (particles: string[]) => boolean,
+    filled: (particles: string[]) => boolean,
+  ): { taken: Argument[]; extras: Argument[] } {
+    const isBlock = (arg: Argument) => arg.particle === REPEATABLE && this.wordCalcs.has(arg.value);
+    const taken: Argument[] = [];
+    const extras: Argument[] = [];
+    while (pending.length > 0) {
+      const last = pending[pending.length - 1];
+      const particles = taken.map((arg) => arg.particle);
+      if (!fits([last.particle, ...particles])) {
+        break;
+      }
+      // 値が二つそろうまでは、まとまった値も使う（「１と２の和と３の積」は (1＋2)×3）
+      if (filled(particles) && (last.particle !== REPEATABLE || isBlock(last) || taken.some(isBlock))) {
+        break;
+      }
+      if (filled(particles)) {
+        extras.push(last);
+      }
+      taken.unshift(last);
+      pending.pop();
+    }
+    return { taken, extras };
   }
 
   // 「５を二乗した答え」。前に書いた「値＋助詞」のうち、その関数の助詞のものを後ろから使う
@@ -1146,6 +1192,7 @@ class LineParser {
       throw this.fail("", token.pos);
     }
     this.openParens.pop();
+    this.wordCalcs.delete(inner); // かっこで囲んだ値は、ふつうの値として「と」でまとめられる
     return inner.kind === "binary" || inner.kind === "negate" ? { ...inner, grouped: true } : inner;
   }
 
@@ -1381,40 +1428,52 @@ function fillsPattern(slots: Slots, particles: string[]): boolean {
   return fitsPattern(slots, particles) && particles.includes(slots.left) && particles.includes(slots.right);
 }
 
-// 前に書いた「値＋助詞」を、助詞が fits に合うあいだ後ろから取り出す。filled になったらやめる。返す値は書いた順
-// 「和」「積」「〜した答え」に「と」で三つ以上並べたときの読み方は、まだ決めていないので、値が二つそろったところでやめる
-function takeArguments(
-  pending: Argument[],
-  fits: (particles: string[]) => boolean,
-  filled: (particles: string[]) => boolean,
-): Argument[] {
-  const taken: Argument[] = [];
-  while (pending.length > 0 && !filled(taken.map((arg) => arg.particle))) {
-    const last = pending[pending.length - 1];
-    if (!fits([last.particle, ...taken.map((arg) => arg.particle)])) {
-      break;
-    }
-    taken.unshift(last);
-    pending.pop();
-  }
-  return taken;
+// 値を左から順に計算する（a, b, c なら (a と b) と c）。値は二つ以上
+// gathered は、values と同じ順に、その値が「と」でさかのぼって集めた値かどうか
+function foldValues(
+  op: BinaryOperator,
+  values: Expr[],
+  pos: Position,
+  opPos: Position,
+  gathered: (Gathered | undefined)[] = [],
+): BinaryExpr {
+  const [first, second, ...rest] = values;
+  const start: BinaryExpr = { kind: "binary", op, left: first, right: second, pos, opPos, grouped: true };
+  setGathered(start, gathered[0], gathered[1]);
+  return rest.reduce<BinaryExpr>((left, right, i) => {
+    const node: BinaryExpr = { kind: "binary", op, left, right, pos, opPos, grouped: true };
+    setGathered(node, undefined, gathered[i + 2]);
+    return node;
+  }, start);
 }
 
-// 値を左から順に計算する（a, b, c なら (a と b) と c）。値は二つ以上
-function foldValues(op: BinaryOperator, values: Expr[], pos: Position, opPos: Position): BinaryExpr {
-  const [first, second, ...rest] = values;
-  return rest.reduce<BinaryExpr>(
-    (left, right) => ({ kind: "binary", op, left, right, pos, opPos, grouped: true }),
-    { kind: "binary", op, left: first, right: second, pos, opPos, grouped: true },
-  );
+function setGathered(node: BinaryExpr, left: Gathered | undefined, right: Gathered | undefined): void {
+  if (left !== undefined) {
+    node.leftGathered = left;
+  }
+  if (right !== undefined) {
+    node.rightGathered = right;
+  }
 }
 
 // 左の助詞の値（「と」なら書いた順にいくつでも）のあとに右の助詞の値を置いて、左から順に計算する
-function foldArguments(op: BinaryOperator, slots: Slots, args: Argument[], opPos: Position): BinaryExpr {
-  const values = [slots.left, slots.right].flatMap((particle) =>
-    args.filter((arg) => arg.particle === particle).map((arg) => arg.value),
+// extras は、値がそろったあとに「と」でさかのぼって集めた値
+function foldArguments(
+  op: BinaryOperator,
+  slots: Slots,
+  args: Argument[],
+  opPos: Position,
+  extras: Argument[],
+  gathered: Gathered,
+): BinaryExpr {
+  const ordered = [slots.left, slots.right].flatMap((particle) => args.filter((arg) => arg.particle === particle));
+  return foldValues(
+    op,
+    ordered.map((arg) => arg.value),
+    args[0].value.pos,
+    opPos,
+    ordered.map((arg) => (extras.includes(arg) ? gathered : undefined)),
   );
-  return foldValues(op, values, args[0].value.pos, opPos);
 }
 
 // 「と」で並べた値が二つ以上あれば、書いた順に計算して一つの「と」の値にまとめる
@@ -1471,6 +1530,14 @@ function fillSlots([left, right]: [string, string], pending: Argument[], piped: 
     return piped.value;
   };
   return [slot(left), slot(right)];
+}
+
+// 「和」などが「と」でさかのぼって値を集めていたら、その「和」。集めた値は左の端にある
+function gatheredIn(expr: Expr): Gathered | undefined {
+  if (expr.kind !== "binary") {
+    return undefined;
+  }
+  return expr.leftGathered ?? expr.rightGathered ?? gatheredIn(expr.left);
 }
 
 function firstPos(pending: Argument[], fallback: Expr): Position {

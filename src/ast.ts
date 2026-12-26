@@ -54,6 +54,15 @@ export interface BinaryExpr {
   pos: Position; // 式の始まり
   opPos: Position; // 記号か、計算の言葉の場所
   grouped: boolean; // （）で囲んだか、言葉で書いた計算か。二通りに取れるかを調べるのに使う
+  // 「和」などが「と」でさかのぼって集めた値か。文字列などが入ったとき、かっこを案内するのに使う
+  leftGathered?: Gathered;
+  rightGathered?: Gathered;
+}
+
+// 「１と２と３の和」の「１」のように、「和」「積」「〜した答え」が「と」でさかのぼって集めた値
+export interface Gathered {
+  word: string; // 「和」「足した答え」など
+  example: string; // 「「a」と「b」の和」など
 }
 
 // 「－５」
