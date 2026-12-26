@@ -674,6 +674,13 @@ class LineParser {
   // 「「合計」に５を足す」のように、行が計算の言葉で終わったときは、変数を書き換える
   private finishRewrite(verb: CalcVerb, token: Token, pending: Argument[], piped: Piped | null): AssignStatement {
     const { value, pattern } = this.applyCalcVerb(verb, token, pending, piped);
+    if (!pattern.rewrites && pending.length > 2) {
+      const names = pending.map((arg) => describe(arg.value));
+      throw new KotobunaError(
+        `${names.join("と")}のどれを書き換えるのかがわかりません。書き換えるときは、「${names[0]}に${names[1]}を${verb.name}」のように一つずつ書いてください`,
+        token.pos,
+      );
+    }
     if (!pattern.rewrites) {
       const left = describe(value.left);
       const right = describe(value.right);
@@ -695,10 +702,11 @@ class LineParser {
     if (pending.length > 0 && isBareCalc(pending[0].value)) {
       throw new KotobunaError(AMBIGUOUS_ORDER, pending[0].value.pos);
     }
+    const joined = joinRepeated(verb, token, pending);
     const candidates = verb.patterns.map((p): [string, string] => [p.left, p.right]);
-    const index = this.choosePattern(candidates, token, pending, piped, verb.example);
+    const index = this.choosePattern(candidates, token, joined, piped, verb.example);
     const pattern = verb.patterns[index];
-    const [left, right] = fillSlots(candidates[index], pending, piped);
+    const [left, right] = fillSlots(candidates[index], joined, piped);
     return {
       value: { kind: "binary", op: verb.op, left, right, pos: firstPos(pending, left), opPos: token.pos, grouped: true },
       pattern,
@@ -714,10 +722,12 @@ class LineParser {
     piped: Piped | null,
     example: string,
   ): number {
-    rejectDuplicates(pending);
     const given = pending.map((arg) => arg.particle);
-    const empty = 2 - given.length; // どの形も値は二つなので、書かれていない数だけ場所が空いている
     const index = patterns.findIndex(([left, right]) => given.every((g) => g === left || g === right));
+    if (index !== -1) {
+      rejectDuplicates(pending);
+    }
+    const empty = 2 - given.length; // どの形も値は二つなので、書かれていない数だけ場所が空いている
     if (index === -1 || empty !== (piped === null ? 0 : 1)) {
       if (piped !== null && index !== -1 && empty > 1) {
         throw new KotobunaError(
@@ -973,34 +983,18 @@ class LineParser {
     const noun = this.readNoun(token);
 
     // 前に書いた「値＋助詞」のうち、後ろのものから使う
-    const taken = new Map<string, Argument>();
-    while (taken.size < 2 && pending.length > 0) {
-      const last = pending[pending.length - 1];
-      if ((last.particle !== noun.left && last.particle !== noun.right) || taken.has(last.particle)) {
-        break;
-      }
-      taken.set(last.particle, last);
-      pending.pop();
-    }
-    const left = taken.get(noun.left);
-    const right = taken.get(noun.right);
-    if (left === undefined || right === undefined) {
+    const taken = takeArguments(
+      pending,
+      (particles) => fitsPattern(noun, particles),
+      (particles) => fillsPattern(noun, particles),
+    );
+    if (!fillsPattern(noun, taken.map((arg) => arg.particle))) {
       throw new KotobunaError(`「${noun.name}」の使い方が違います（例：${noun.example}）`, token.pos);
     }
-
-    const first = left.pos.column < right.pos.column ? left : right;
-    if (isBareCalc(first.value)) {
-      throw new KotobunaError(AMBIGUOUS_ORDER, first.value.pos);
+    if (isBareCalc(taken[0].value)) {
+      throw new KotobunaError(AMBIGUOUS_ORDER, taken[0].value.pos);
     }
-    return {
-      kind: "binary",
-      op: noun.op,
-      left: left.value,
-      right: right.value,
-      pos: first.value.pos,
-      opPos: token.pos,
-      grouped: true,
-    };
+    return foldArguments(noun.op, noun, taken, token.pos);
   }
 
   // 「「a」と「b」を足した答え」「「S」と「T」をつなげた答え」のように、計算の言葉で作る値。変数は書き換えない
@@ -1010,34 +1004,20 @@ class LineParser {
     }
     this.index++;
     // 前に書いた「値＋助詞」のうち、どれかの形に当てはまるものを後ろから使う
-    const taken: Argument[] = [];
-    while (taken.length < 2 && pending.length > 0) {
-      const last = pending[pending.length - 1];
-      const particles = [last.particle, ...taken.map((arg) => arg.particle)];
-      if (!verb.patterns.some((pattern) => fitsPattern(pattern, particles))) {
-        break;
-      }
-      taken.unshift(last);
-      pending.pop();
-    }
+    const taken = takeArguments(
+      pending,
+      (particles) => verb.patterns.some((p) => fitsPattern(p, particles)),
+      (particles) => verb.patterns.some((p) => fillsPattern(p, particles)),
+    );
     const particles = taken.map((arg) => arg.particle);
-    const pattern = taken.length === 2 ? verb.patterns.find((p) => fitsPattern(p, particles)) : undefined;
+    const pattern = verb.patterns.find((p) => fillsPattern(p, particles));
     if (pattern === undefined) {
       throw new KotobunaError(`「${token.surface}答え」の使い方が違います（例：${example}）`, token.pos);
     }
     if (isBareCalc(taken[0].value)) {
       throw new KotobunaError(AMBIGUOUS_ORDER, taken[0].value.pos);
     }
-    const [left, right] = taken[0].particle === pattern.left ? taken : [taken[1], taken[0]];
-    return {
-      kind: "binary",
-      op: verb.op,
-      left: left.value,
-      right: right.value,
-      pos: taken[0].value.pos,
-      opPos: token.pos,
-      grouped: true,
-    };
+    return foldArguments(verb.op, pattern, taken, token.pos);
   }
 
   // 「５を二乗した答え」。前に書いた「値＋助詞」のうち、その関数の助詞のものを後ろから使う
@@ -1378,9 +1358,74 @@ function isNounStart(token: Token): boolean {
   return (token.kind === "grammar" && ANSWER_FORMS.has(token.text)) || isGrammar(token, "余り");
 }
 
-// 書かれている助詞が、その形の助詞に一つずつ当てはまるか
-function fitsPattern(pattern: CalcPattern, particles: string[]): boolean {
-  return new Set(particles).size === particles.length && particles.every((p) => p === pattern.left || p === pattern.right);
+// 「「a」と「b」と「c」を足して」のように、「と」だけは三つ以上並べられる
+const REPEATABLE = "と";
+
+interface Slots {
+  left: string;
+  right: string;
+}
+
+// 書かれている助詞が、その形の助詞に当てはまるか。左が「と」なら、「と」は何度書いてもよい
+function fitsPattern(slots: Slots, particles: string[]): boolean {
+  const count = (particle: string) => particles.filter((p) => p === particle).length;
+  return (
+    particles.every((p) => p === slots.left || p === slots.right) &&
+    count(slots.right) <= 1 &&
+    (slots.left === REPEATABLE || count(slots.left) <= 1)
+  );
+}
+
+// 当てはまっていて、左と右の両方がそろっているか
+function fillsPattern(slots: Slots, particles: string[]): boolean {
+  return fitsPattern(slots, particles) && particles.includes(slots.left) && particles.includes(slots.right);
+}
+
+// 前に書いた「値＋助詞」を、助詞が fits に合うあいだ後ろから取り出す。filled になったらやめる。返す値は書いた順
+// 「和」「積」「〜した答え」に「と」で三つ以上並べたときの読み方は、まだ決めていないので、値が二つそろったところでやめる
+function takeArguments(
+  pending: Argument[],
+  fits: (particles: string[]) => boolean,
+  filled: (particles: string[]) => boolean,
+): Argument[] {
+  const taken: Argument[] = [];
+  while (pending.length > 0 && !filled(taken.map((arg) => arg.particle))) {
+    const last = pending[pending.length - 1];
+    if (!fits([last.particle, ...taken.map((arg) => arg.particle)])) {
+      break;
+    }
+    taken.unshift(last);
+    pending.pop();
+  }
+  return taken;
+}
+
+// 値を左から順に計算する（a, b, c なら (a と b) と c）。値は二つ以上
+function foldValues(op: BinaryOperator, values: Expr[], pos: Position, opPos: Position): BinaryExpr {
+  const [first, second, ...rest] = values;
+  return rest.reduce<BinaryExpr>(
+    (left, right) => ({ kind: "binary", op, left, right, pos, opPos, grouped: true }),
+    { kind: "binary", op, left: first, right: second, pos, opPos, grouped: true },
+  );
+}
+
+// 左の助詞の値（「と」なら書いた順にいくつでも）のあとに右の助詞の値を置いて、左から順に計算する
+function foldArguments(op: BinaryOperator, slots: Slots, args: Argument[], opPos: Position): BinaryExpr {
+  const values = [slots.left, slots.right].flatMap((particle) =>
+    args.filter((arg) => arg.particle === particle).map((arg) => arg.value),
+  );
+  return foldValues(op, values, args[0].value.pos, opPos);
+}
+
+// 「と」で並べた値が二つ以上あれば、書いた順に計算して一つの「と」の値にまとめる
+function joinRepeated(verb: CalcVerb, token: Token, pending: Argument[]): Argument[] {
+  const repeated = pending.filter((arg) => arg.particle === REPEATABLE);
+  if (repeated.length < 2 || !verb.patterns.some((p) => p.left === REPEATABLE)) {
+    return pending;
+  }
+  const values = repeated.map((arg) => arg.value);
+  const joined: Argument = { ...repeated[0], value: foldValues(verb.op, values, values[0].pos, token.pos) };
+  return pending.flatMap((arg) => (arg === repeated[0] ? [joined] : arg.particle === REPEATABLE ? [] : [arg]));
 }
 
 function logicOperatorOf(token: Token | undefined): LogicOperator | null {
@@ -1439,6 +1484,8 @@ function describe(expr: Expr): string {
       return `「${expr.name}」`;
     case "number":
       return expr.text;
+    case "string":
+      return `”${expr.value}”`;
     default:
       return "値";
   }
